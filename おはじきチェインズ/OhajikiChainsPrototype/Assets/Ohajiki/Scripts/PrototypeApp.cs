@@ -37,6 +37,7 @@ namespace Ohajiki
             { Debug.LogError(error);enabled=false;return; }
             Application.targetFrameRate=60;
             Session=new PlayerSession(hubConfig,battleTuning);
+
             var args=Environment.GetCommandLineArgs();
             bool smoke=Array.Exists(args,arg=>arg.EndsWith("smoke-test",StringComparison.Ordinal));
             bool persistenceSmoke=Array.IndexOf(args,"--persistence-smoke-test")>=0;
@@ -61,6 +62,9 @@ namespace Ohajiki
             }
             if(smoke && !persistenceSmoke && Array.IndexOf(args,"--title-smoke-test")<0)
                 Session.SetPlayerName("検証プレイヤー");
+            var statusCanvas=new GameObject("PlayerStatusCanvas");
+            statusCanvas.transform.SetParent(transform,false);
+            statusCanvas.AddComponent<PlayerStatusHeader>().Initialize(this,japaneseFont,battleTuning);
             bool bypassTitle=Array.Exists(args,arg=>arg=="--smoke-test" || arg=="--feedback-smoke-test" ||
                 arg=="--hub-smoke-test" || arg=="--shop-smoke-test" || arg=="--gacha-smoke-test" || arg=="--spec-smoke-test" || arg=="--board-smoke-test");
             if(bypassTitle)StartGame();

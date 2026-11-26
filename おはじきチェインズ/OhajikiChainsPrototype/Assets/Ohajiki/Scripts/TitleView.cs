@@ -79,7 +79,6 @@ namespace Ohajiki
 
             var startGlow=skin.Image(main,"Start glow",skin.Glow,360,264,620,230,new Color(1,.98f,.8f,.95f),true);
             prompt=ui.Label(main,"TAP TO START",80,238,560,64,38,SpiritUiSkin.Ink,true);
-            ui.Label(main,"タップして冒険へ",80,204,560,37,22,SpiritUiSkin.Muted,true);
             skin.Image(main,"Start jewel left",skin.Shard,97,270,12,23,SpiritUiSkin.Gold,true);
             skin.Image(main,"Start jewel right",skin.Shard,623,270,12,23,SpiritUiSkin.Gold,true);
             ui.Label(main,DisplayVersion,32,1222,260,34,19,SpiritUiSkin.Ink);

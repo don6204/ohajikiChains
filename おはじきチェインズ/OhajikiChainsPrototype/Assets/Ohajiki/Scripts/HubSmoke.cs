@@ -47,16 +47,17 @@ namespace Ohajiki
                 (descendant?b.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==title):b.name=="Button_"+title));
             Require(button!=null,"Button missing: "+title);button.onClick.Invoke();
         }
-        IEnumerator PointerClick(string title)
+        IEnumerator PointerClick(string title,Vector2? normalizedPoint=null)
         {
             // GraphicRaycaster only considers graphics that have been registered and rendered.
             yield return null;
             yield return new WaitForEndOfFrame();
             Canvas.ForceUpdateCanvases();
-            var button = app.Hub.GetComponentsInChildren<Button>().Single(b => b.IsInteractable() && b.name == "Button_" + title);
+            var button = app.GetComponentsInChildren<Button>().Single(b => b.IsInteractable() && b.name == "Button_" + title);
             var rect = (RectTransform)button.transform;
+            var point = normalizedPoint.HasValue ? Rect.NormalizedToPoint(rect.rect,normalizedPoint.Value) : rect.rect.center;
             var pointer = new PointerEventData(EventSystem.current) {
-                position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center)),
+                position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(point)),
                 button = PointerEventData.InputButton.Left
             };
             var hits = new List<RaycastResult>();
@@ -73,12 +74,96 @@ namespace Ohajiki
             ExecuteEvents.Execute(pressed, pointer, ExecuteEvents.pointerUpHandler);
             ExecuteEvents.Execute(pressed, pointer, ExecuteEvents.pointerClickHandler);
         }
+        IEnumerator InspectByHolding(Transform card,int id,bool checkScroll=false)
+        {
+            var hub=app.Hub;
+            var origin=hub.Page;
+            var pointer=new PointerEventData(EventSystem.current){button=PointerEventData.InputButton.Left,eligibleForClick=true};
+            if(checkScroll)
+            {
+                ExecuteEvents.Execute(card.gameObject,pointer,ExecuteEvents.pointerDownHandler);
+                pointer.position+=Vector2.up*(EventSystem.current.pixelDragThreshold+1);
+                yield return new WaitForSecondsRealtime(app.Master.battle.longPressSeconds+.15f);
+                Require(hub.Page==origin,"scroll gesture does not open a profile");
+                ExecuteEvents.Execute(card.gameObject,pointer,ExecuteEvents.pointerUpHandler);
+            }
+            ExecuteEvents.Execute(card.gameObject,pointer,ExecuteEvents.pointerDownHandler);
+            yield return new WaitForSecondsRealtime(app.Master.battle.longPressSeconds+.15f);
+            Require(hub.Page==HubPage.SpiritProfile && !pointer.eligibleForClick,"hold opens profile and consumes selection");
+            var name=hub.transform.Find("HomeScreen/PageContent/SpiritName").GetComponentInChildren<TMP_Text>();
+            Require(name.text==app.Session.Config.catalog[id].displayName,"held spirit is shown");
+            yield return PointerClick("ProfileTap");
+            Require(hub.Page==origin,"returns to the character picker");
+        }
+
         IEnumerator Capture(string name)
         {
+            // Capture settled button colors after closing a dialog or switching pages.
+            yield return new WaitForSecondsRealtime(.16f);
             yield return new WaitForEndOfFrame();
+            if(app.Battle==null)VerifySpiritShell();
             UiSmokeChecks.Validate(app.Battle!=null?app.Battle.View.gameObject:app.Hub.gameObject);
             ScreenCapture.CaptureScreenshot(Path.Combine(directory,name+".png"));
             yield return null;yield return new WaitForEndOfFrame();
+        }
+        void VerifySpiritShell()
+        {
+            var hub=app.Hub;
+            bool landing=hub.Page==HubPage.Spirits;
+            if(!landing && hub.Page!=HubPage.Deck && hub.Page!=HubPage.UpgradeList &&
+                hub.Page!=HubPage.UpgradeDetail && hub.Page!=HubPage.Materials && hub.Page!=HubPage.Evolution)return;
+            var screen=hub.transform.Find("HomeScreen");
+            Require(screen.Find("Footer").gameObject.activeSelf==landing,"navigation follows the spirit page layout");
+            var grove=screen.Find("PageContent").GetComponentsInChildren<Image>().Single(i=>i.name=="GreatTreePlaza");
+            Require(grove.sprite==Resources.Load<Sprite>("UI/SpiritGrove") && grove.sprite!=null && !grove.raycastTarget,
+                "great tree plaza is visible behind the interactive spirit controls");
+        }
+        void VerifyLandingDeck()
+        {
+            var preview=app.Hub.transform.Find("HomeScreen/PageContent/SpiritDeckPreview");
+            var deck=app.Session.DeckCopy();
+            Require(preview!=null && preview.gameObject.activeInHierarchy,"spirit landing shows the current deck");
+            var slots=preview.Cast<Transform>().Where(t=>t.name.StartsWith("Spirit_")).Select(t=>t.name);
+            Require(slots.SequenceEqual(deck.Select(id=>"Spirit_"+id)),"preview matches the active deck order");
+            VerifyCardPortraits(preview,deck,true);
+        }
+        void VerifyCardPortraits(Transform cards,IEnumerable<int> ids,bool faces)
+        {
+            foreach(int id in ids)
+            {
+                var spirit=app.Session.Config.catalog[id];
+                var card=cards.Find("Spirit_"+id);
+                Require(card!=null && card.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==spirit.displayName),
+                    "card has its master name: "+spirit.masterId);
+                var window=card.Find("FaceWindow") as RectTransform;
+                var full=card.Find("Portrait");
+                if(spirit.portrait==null)
+                {
+                    Require(full==null && window==null,"unregistered card has no artwork: "+spirit.masterId);
+                    continue;
+                }
+                Require(faces ? window!=null && full==null : window==null && full!=null,
+                    "portrait layout matches the screen: "+spirit.masterId);
+                var art=faces?window.Find("Portrait"):full;
+                var image=art==null?null:art.GetComponent<Image>();
+                Require(image!=null && image.isActiveAndEnabled && image.sprite==spirit.portrait &&
+                    image.preserveAspect && !image.raycastTarget && image.rectTransform.rect.width>0 &&
+                    image.rectTransform.rect.height>0,"card displays its registered master portrait: "+spirit.masterId);
+                if(!faces)continue;
+                var mask=window.GetComponent<RectMask2D>();
+                var aperture=window.rect;
+                Require(mask!=null && mask.isActiveAndEnabled && aperture.width>0 && Mathf.Abs(aperture.width-aperture.height)<.1f,
+                    "deck has a square face window: "+spirit.masterId);
+                var rt=image.rectTransform;
+                Vector2 min=window.InverseTransformPoint(rt.TransformPoint(rt.rect.min));
+                Vector2 max=window.InverseTransformPoint(rt.TransformPoint(rt.rect.max));
+                Vector2 size=max-min;
+                float aspect=spirit.portrait.rect.width/spirit.portrait.rect.height;
+                Require(Mathf.Abs(size.x/size.y-aspect)<.005f && size.x>aperture.width && size.y>aperture.height &&
+                    min.x<=aperture.xMin+.5f && min.y<=aperture.yMin+.5f &&
+                    max.x>=aperture.xMax-.5f && max.y>=aperture.yMax-.5f,
+                    "a magnified, undistorted region of the source fills the face window: "+spirit.masterId);
+            }
         }
         IEnumerator VerifyBattleHandInput()
         {
@@ -119,25 +204,25 @@ namespace Ohajiki
                 float deadline = Time.realtimeSinceStartup + Mathf.Max(5, holdSeconds * 3);
                 while (!battle.View.DetailsVisible && Time.realtimeSinceStartup < deadline) yield return null;
                 Require(battle.View.DetailsVisible, "holding the hand button opens skill details");
-                var details = battle.View.transform.Find("Screen/SkillDetails").GetComponentsInChildren<TMP_Text>();
-                Require(details.Any(label => label.text.Contains(battle.PlayerCard.displayName)
-                    && label.text.Contains(battle.PlayerCard.skillName)), "details describe the held spirit");
+                var panel = (RectTransform)battle.View.transform.Find("Screen/SkillDetails");
+                Require(panel.sizeDelta == new Vector2(620,520), "battle profile retains its compact bounds");
+                var profile = panel.Find("SpiritProfile");
+                Require(profile.Find("SpiritName").GetComponentInChildren<TMP_Text>().text == battle.PlayerCard.displayName &&
+                    profile.Find("NormalSkill/NormalName").GetComponentInChildren<TMP_Text>().text == battle.PlayerCard.skillName &&
+                    profile.Find("CatalogNumber").GetComponentInChildren<TMP_Text>().text == $"図鑑番号　{battle.PlayerCard.catalogNumber:D4}" &&
+                    profile.Find("ElementBadge/ElementMark").GetComponent<Image>().sprite &&
+                    profile.Find("ActionSkill/Condition") && profile.Find("ActionSkill/ActionDescription") &&
+                    profile.GetComponentsInChildren<TMP_Text>().Count(label => label.text.StartsWith("Lv") && label.text.Contains("威力")) == 5,
+                    "held spirit and both skill sections appear in the compact profile");
+                yield return Capture("07a-hand-spirit-profile");
                 ExecuteEvents.ExecuteHierarchy(target, pointer, ExecuteEvents.pointerUpHandler);
                 Require(!battle.View.DetailsVisible && battle.SelectedSlot == slot, "release dismisses details");
             }
             Debug.Log("HAND INPUT PASS: four buttons select their spirits, one active selection, hold reveals skill details and release dismisses them.");
         }
-        void ValidateHeader()
+        void ValidateFooter()
         {
-            var hub=app.Hub;var session=app.Session;
-            var labels=hub.GetComponentsInChildren<TMP_Text>();
-            Require(labels.Single(t=>t.name=="PlayerName").text==session.PlayerName,"header uses saved player name");
-            Require(labels.Single(t=>t.name=="RankValue").text==session.Progress.Rank.ToString(),"header uses current rank");
-            Require(labels.Single(t=>t.name=="MedalValue").text==session.Progress.Coins.ToString("N0"),"header uses current medals");
-            Require(labels.Single(t=>t.name=="GemValue").text==session.Gems.ToString("N0"),"header uses current gems");
-            var images=hub.GetComponentsInChildren<Image>();
-            Require(Mathf.Abs(images.Single(i=>i.name=="EnergyFill").fillAmount-
-                Mathf.Clamp01((float)session.Energy/session.MaximumEnergy))<.001f,"energy bar reflects the actual fraction");
+            var hub=app.Hub;
             string[] names={"スピリター","ショップ","ホーム","ガチャ","設定"};
             float previous=float.MinValue;
             foreach(string name in names)
@@ -148,10 +233,64 @@ namespace Ohajiki
                 Require(button.GetComponentsInChildren<Image>().Any(i=>i.sprite!=null && i.name.EndsWith("Icon")),"navigation artwork is imported: "+name);
             }
         }
+        IEnumerator VerifyRankExperience()
+        {
+            var header = app.GetComponentInChildren<PlayerStatusHeader>();
+            var ring = header.GetComponentsInChildren<Image>().Single(image => image.name == "RankExpRing");
+            var remaining = header.GetComponentsInChildren<TMP_Text>(true).Single(label => label.name == "RankExpRemaining");
+            var progress = app.Session.Progress;
+            var tuning = app.Master.battle;
+            var saved = app.Session.CaptureSave();
+            try
+            {
+                int needed = progress.Needed(tuning);
+                int gain = needed / 2;
+                progress.Award(gain, 0, tuning);
+                yield return Capture("01-rank-exp");
+                Require(!remaining.isActiveAndEnabled, "rank experience is hidden until tapped");
+                yield return PointerClick("HeaderRank");
+                Require(remaining.isActiveAndEnabled, "tapping rank reveals remaining experience");
+                Require(Mathf.Approximately(ring.fillAmount, (float)gain / needed) &&
+                    remaining.text == $"次のランクまで あと{needed - gain:N0} EXP", "header updates within the same rank");
+                yield return Capture("01-rank-exp-tap");
+                yield return PointerClick("HeaderRank");
+                Require(!remaining.isActiveAndEnabled, "second tap hides rank experience");
+                progress.Award(needed - gain + 1, 0, tuning);
+                yield return new WaitForEndOfFrame();
+                yield return PointerClick("HeaderRank");
+                Require(progress.Rank == saved.rank + 1 && remaining.text == $"次のランクまで あと{progress.Needed(tuning) - 1:N0} EXP" &&
+                    Mathf.Approximately(ring.fillAmount, 1f / progress.Needed(tuning)), "rank-up carries surplus into the next gauge");
+                progress.Restore(tuning.maxRank, saved.totalExperience, 0, saved.coins);
+                yield return new WaitForEndOfFrame();
+                Require(ring.fillAmount == 1f && remaining.text == "最高ランクに到達しました", "capped rank fills the rim");
+                yield return new WaitForSecondsRealtime(3.2f);
+                Require(!remaining.isActiveAndEnabled, "remaining experience hides automatically");
+            }
+            finally { progress.Restore(saved.rank,saved.totalExperience,saved.rankExperience,saved.coins); }
+        }
+
+        IEnumerator VerifyHeaderInput()
+        {
+            var hub=app.Hub;
+            var origin=hub.Page;
+            yield return PointerClick("HeaderProfile");
+            Require(hub.HasModal && hub.transform.Find("HomeScreen/Profile")!=null,"player name opens the profile");
+            yield return PointerClick("戻る");
+            Require(!hub.HasModal && hub.Page==origin,"closing the profile returns to the same page");
+            yield return PointerClick("EnergyRefill");
+            if(app.Session.Energy>=app.Session.MaximumEnergy)
+                { Require(hub.HasModal && hub.LastMessage=="エネルギーは満タンです。","energy bar reports a full gauge");Click("戻る"); }
+            else
+            {
+                Require(hub.HasModal && hub.transform.Find("HomeScreen/Confirmation")!=null,"energy bar opens refill confirmation");
+                yield return PointerClick("戻る");
+            }
+            Debug.Log("PLAYER HEADER INPUT PASS: profile and energy actions on "+origin);
+        }
         void VerifyHomeActions()
         {
             var hub = app.Hub;
-            foreach (string name in new[] { "お知らせバナー", "お知らせ", "プレゼントBOX", "ミッション", "マルチプレイ" })
+            foreach (string name in new[] { "お知らせバナー", "お知らせ", "プレゼントBOX" })
             {
                 Click(name);
                 string title = name == "お知らせバナー" ? "お知らせ" : name;
@@ -164,7 +303,7 @@ namespace Ohajiki
             Button Action(string name) => buttons.Single(button => button.name == "Button_" + name);
             var mission = Action("ミッション");
             var battle = Action("スピリットバトル　→");
-            var multi = Action("マルチプレイ");
+            var multi = Action("対戦");
             Require(mission.transform.position.x < battle.transform.position.x && battle.transform.position.x < multi.transform.position.x,
                 "home action order from left to right");
             foreach (var button in new[] { mission, battle, multi })
@@ -189,8 +328,10 @@ namespace Ohajiki
                 var portrait = showcase.GetComponentsInChildren<Image>(true).Single(image => image.name == "FeaturedPortrait");
                 if (spirit.portrait != null)
                     Require(portrait.isActiveAndEnabled && portrait.sprite == spirit.portrait &&
-                        portrait.rectTransform.rect.width > 0 && portrait.rectTransform.rect.height > 0,
-                        "registered favorite portrait has visible area");
+                        portrait.transform.parent == showcase && portrait.rectTransform.rect.height > 0 &&
+                        Mathf.Abs(portrait.rectTransform.rect.width / portrait.rectTransform.rect.height -
+                            spirit.portrait.rect.width / spirit.portrait.rect.height) < .005f,
+                        "home shows the entire favorite portrait at its original aspect ratio");
                 else Require(!portrait.isActiveAndEnabled, "unregistered favorite shows its name only");
                 var dots = showcase.GetComponentsInChildren<Image>().Where(image => image.isActiveAndEnabled &&
                     image.name.StartsWith("FavoriteDot", StringComparison.Ordinal)).OrderBy(image => image.transform.position.x).ToArray();
@@ -216,6 +357,8 @@ namespace Ohajiki
             yield return PointerClick("FavoriteNext");
             Require(hub.HasModal && hub.GetComponentsInChildren<TMP_Text>().Any(t => t.text == "お気に入り 2 を選ぶ"),
                 "next arrow opens the second favorite slot");
+            yield return InspectByHolding(hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_FavoriteSpirit_"+ids[0]).transform,ids[0]);
+            Require(session.Favorite(1)==-1 && hub.HasModal,"reading details preserves the empty favorite slot");
             yield return PointerClick("FavoriteSpirit_" + ids[0]);
             Require(!hub.HasModal && hub.Page == HubPage.Home && session.Favorite(1) == ids[0], "pick a second favorite and return to home");
             VerifyFavorite(1, ids[0]);
@@ -264,6 +407,17 @@ namespace Ohajiki
                 if (!open) continue;
                 yield return PointerClick(key);
                 Require(hub.Page == HubPage.QuestList && hub.SelectedCategory == category, "category card opens " + category);
+                if(category==QuestCategory.Main)
+                {
+                    yield return Capture("06d-main-quest-list");
+                    var first=quests.Where(q=>q.category==category && app.Session.QuestAvailable(q.id,out _))
+                        .OrderBy(q=>q.order).ThenBy(q=>q.difficulty).First();
+                    yield return PointerClick("Quest_"+first.id);
+                    Require(hub.Page==HubPage.QuestDetail && hub.SelectedQuestId==first.id,"main quest card opens the selected stage");
+                    yield return Capture("06e-main-quest-detail");
+                    yield return PointerClick("戻る");
+                    Require(hub.Page==HubPage.QuestList && hub.SelectedCategory==category,"stage details return to the main quest list");
+                }
                 yield return PointerClick("種類選択へ");
                 Require(hub.Page == HubPage.Quests, "list returns to category selection");
             }
@@ -310,13 +464,74 @@ namespace Ohajiki
             yield return new WaitForSeconds(.7f);
             var session=app.Session;var hub=app.Hub;
             Require(hub.Page==HubPage.Home,"home startup");
-            Click("設定");Require(hub.Page==HubPage.Settings,"settings opens");Click("ホーム");Require(hub.Page==HubPage.Home,"settings returns home");
-            ValidateHeader();
+            ValidateFooter();
             VerifyHomeActions();
             Screen.SetResolution(480,800,FullScreenMode.Windowed);yield return new WaitForSeconds(.3f);yield return Capture("01-home-480x800");
             Screen.SetResolution(720,900,FullScreenMode.Windowed);yield return new WaitForSeconds(.3f);yield return Capture("01-home-720x900");
             Screen.SetResolution(540,960,FullScreenMode.Windowed);yield return new WaitForSeconds(.3f);
             yield return Capture("01-home");
+            yield return PointerClick("対戦");
+            Require(hub.Page==HubPage.Versus && !hub.HasModal,"versus opens from the home button");
+            yield return Capture("01-versus");
+            foreach(var mode in new[]{"リーグ対戦","戦友と対戦","プレイヤーIDで対戦","ランダム対戦"})
+            {
+                yield return PointerClick(mode);
+                Require(hub.HasModal && hub.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==mode),"opens "+mode);
+                if(mode=="プレイヤーIDで対戦")
+                {
+                    var field=hub.GetComponentInChildren<TMP_InputField>();
+                    var invite=hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_対戦を申し込む");
+                    Require(!invite.interactable && field.characterLimit==10,"duel requires a 10-digit ID");
+                    field.text="0123456789";
+                    yield return PointerClick("対戦を申し込む");
+                    Require(hub.GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="オンライン対戦の申し込みは準備中です。"),"offline duel status");
+                }
+                yield return PointerClick("戻る");
+                Require(hub.Page==HubPage.Versus && !hub.HasModal,"returns to versus from "+mode);
+            }
+            yield return PointerClick("戻る");
+            Require(hub.Page==HubPage.Home,"versus returns to home");
+            yield return VerifyRankExperience();
+            yield return PointerClick("ミッション");
+            Require(app.Hub.Page==HubPage.Missions && !app.Hub.HasModal,"mission page from home");
+            var premiumTab=app.Hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_プレミアム");
+            Require(!premiumTab.IsInteractable() && premiumTab.transform.Find("PassLock")!=null,"unowned premium mission tab is locked");
+            premiumTab.onClick.Invoke();
+            Require(app.Hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_通常").GetComponent<SpiritMenuPlate>().face==SpiritMenuPlate.Face.Amber,"locked mission tab keeps selection");
+            foreach(string tab in new[]{"デイリー","イベント","通常"})
+            {
+                yield return PointerClick(tab);
+                var controls=app.Hub.GetComponentsInChildren<Button>();
+                Require(controls.Single(b=>b.name=="Button_"+tab).GetComponent<SpiritMenuPlate>().face==SpiritMenuPlate.Face.Amber,"selected mission tab "+tab);
+                Require(!controls.Single(b=>b.name=="Button_受け取る").interactable &&
+                    !controls.Single(b=>b.name=="Button_まとめて受け取る").interactable,"empty missions disable claims");
+            }
+            yield return Capture("01-missions");
+            Click("戻る"); Require(app.Hub.Page==HubPage.Home,"return home from missions");
+            yield return VerifyHeaderInput();
+            yield return PointerClick("設定");Require(hub.Page==HubPage.Settings,"settings opens");
+            yield return Capture("01a-settings");
+            yield return VerifyHeaderInput();
+            yield return PointerClick("戦友");
+            yield return Capture("01a-friends");
+            yield return PointerClick("戦友申請");
+            yield return PointerClick("戻る");
+            yield return PointerClick("プレイヤー検索");
+            var idField=hub.GetComponentInChildren<TMP_InputField>();
+            var search=hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_検索");
+            Require(!search.interactable && idField.characterLimit==10 && idField.onValidateInput("",0,'A')=='\0',"search requires a numeric player ID");
+            idField.text="0123456789";
+            Require(search.interactable && idField.text=="0123456789","ten-digit ID preserves leading zero");
+            yield return Capture("01a-player-search");
+            yield return PointerClick("検索");
+            Require(hub.GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="プレイヤーの通信検索は準備中です。"),"offline search status");
+            yield return PointerClick("戻る");
+            yield return PointerClick("戻る");
+            Require(!hub.HasModal && hub.Page==HubPage.Settings,"friends returns to settings");
+            yield return PointerClick("ホーム");Require(hub.Page==HubPage.Home,"settings returns home");
+            yield return PointerClick("ショップ");Require(hub.Page==HubPage.Shop,"shop opens");
+            yield return Capture("01b-shop");
+            yield return PointerClick("ホーム");Require(hub.Page==HubPage.Home,"shop returns home");
             yield return VerifyHomeFavorites();
             Click("ガチャ");yield return null;
             var scroll=hub.GetComponentInChildren<ScrollRect>();Canvas.ForceUpdateCanvases();
@@ -330,7 +545,7 @@ namespace Ohajiki
             long coins=session.Progress.Coins;
             for(int i=0;i<2;i++)Require(session.Shop.Confirm(session.Shop.Prepare("gems_180",out _),out _),"test gem purchase");
             int gems=session.Gems,spent=0;
-            hub.RequestGacha(1);Click("決定");yield return null;
+            hub.RequestGacha(1);Click("はい");yield return null;
             var movie=hub.GachaMovie;Require(movie!=null,"movie starts");
             int firstId=movie.Receipt.SpiritIds[0];spent+=movie.Receipt.Cost;
             movie.Skip();yield return new WaitForSeconds(.6f);yield return Capture("04-gacha-result");movie.Next();yield return null;
@@ -344,7 +559,38 @@ namespace Ohajiki
             }
             Require(newId>=0,"gacha unlock with fixed test seed");
             Require(session.Progress.Coins==coins && session.Gems==gems-spent,"gacha currency costs");
-            Click("スピリター");Click("デッキ編成　→");yield return null;
+            Click("スピリター");yield return Capture("05-spirits-landing");
+            VerifyLandingDeck();
+            int firstSpirit=session.DeckCopy()[0];
+            hub.transform.Find("HomeScreen/PageContent/SpiritDeckPreview/Spirit_"+firstSpirit).GetComponent<Button>().onClick.Invoke();
+            Require(hub.Page==HubPage.SpiritProfile,"deck portrait opens spirit details");
+            yield return Capture("05a-spirit-profile");
+            foreach(var tab in hub.transform.Find("HomeScreen/Footer").GetComponentsInChildren<Button>())
+                Require(!tab.IsInteractable() && tab.targetGraphic.canvasRenderer.GetColor()==Color.white,"footer keeps its normal tint while profile is open");
+            Require(!hub.GetComponentsInChildren<Button>().Any(b=>b.name=="Button_戻る"),"profile has no visible back button");
+            yield return PointerClick("ProfileTap",new Vector2(.16f,.96f));
+            Require(hub.Page==HubPage.Spirits && !hub.HasModal,"one header tap returns to the deck");
+            int initialDeck = session.ActiveDeck;
+            yield return PointerClick("＞");
+            Require(session.ActiveDeck == (initialDeck+1)%session.Config.deckSlots,"next deck on spirit menu");
+            yield return null;
+            VerifyLandingDeck();
+            yield return PointerClick("＜");
+            Require(session.ActiveDeck == initialDeck,"previous deck on spirit menu");
+            yield return null;
+            VerifyLandingDeck();
+            yield return PointerClick("図鑑");Require(hub.HasModal,"open catalog from spirit menu");
+            var catalogScroll=hub.GetComponentInChildren<ScrollRect>();
+            Canvas.ForceUpdateCanvases();
+            catalogScroll.verticalNormalizedPosition=0;
+            yield return PointerClick("CatalogSpirit_"+(session.Config.catalog.Length-1));
+            Require(hub.Page==HubPage.SpiritProfile,"catalog opens the selected profile");
+            yield return PointerClick("ProfileTap",new Vector2(.5f,.05f));
+            Require(hub.Page==HubPage.Spirits && hub.HasModal && hub.GetComponentInChildren<ScrollRect>().verticalNormalizedPosition<.01f,
+                "one footer tap restores the catalog and its scroll position");
+            Click("戻る");Require(!hub.HasModal && hub.Page==HubPage.Spirits,"catalog returns to spirit menu");
+            yield return PointerClick("デッキ編成　→");
+            yield return Capture("05-deck");
             Click("フィルター");Require(hub.HasModal,"filter selection screen");
             Click("火");Click("★1");yield return Capture("05a-filter");
             Click("決定");Require(!hub.HasModal && hub.Page==HubPage.Deck,"filter applies to deck editor");
@@ -356,20 +602,78 @@ namespace Ohajiki
             Require(hub.GetComponentsInChildren<Button>().First(b=>b.name=="Button_ソート").GetComponentInChildren<TMP_Text>().text.Contains("レア順"),"sort selection");
             Click("フィルター");Click("条件をリセット");Click("決定");
             Click("ソート");Click("名前順");
+            int deckIndex=session.ActiveDeck;
+            yield return PointerClick("＞");
+            Require(session.ActiveDeck==(deckIndex+1)%session.Config.deckSlots,"next deck in the editor");
+            yield return PointerClick("＜");
+            Require(session.ActiveDeck==deckIndex,"previous deck in the editor");
+            yield return null;
             int oldId=session.DeckCopy()[0];
-            hub.ToggleDraft(oldId);hub.ToggleDraft(newId);
-            Click("ホーム");Require(hub.HasModal,"discard confirmation");Click("戻る");
+            var currentDeck=hub.transform.Find("HomeScreen/PageContent/CurrentDeck");
+            currentDeck.Find("Spirit_"+oldId).GetComponent<Button>().onClick.Invoke();
+            var ownedGrid=hub.GetComponentsInChildren<ScrollRect>().Single();
+            ownedGrid.content.Find("Spirit_"+newId).GetComponent<Button>().onClick.Invoke();
+            yield return InspectByHolding(hub.transform.Find("HomeScreen/PageContent/CurrentDeck/Spirit_"+newId),newId);
+            Click("戻る");Require(hub.HasModal,"discard confirmation");Click("戻る");
             Require(hub.Page==HubPage.Deck && session.DeckCopy()[0]==oldId,"cancel preserves saved deck");
-            yield return Capture("05-deck");
-            Click("この編成で決定　12/12");Click("決定");
+            yield return PointerClick("この編成で決定　12/12");
+            var preview=hub.transform.Find("HomeScreen/DeckConfirmation/DeckPreview");
+            Require(preview!=null && preview.Find("Spirit_"+newId)!=null && preview.Find("Spirit_"+oldId)==null,
+                "confirmation previews the changed lineup");
+            Require(preview.Cast<Transform>().Count(t=>t.name.StartsWith("Spirit_"))==SpiritDeck.Size,
+                "confirmation contains all twelve spirits");
+            VerifyCardPortraits(preview,session.DeckCopy().Where(id=>id!=oldId).Append(newId),true);
+            yield return Capture("05b-deck-confirm");
+            yield return PointerClick("戻る");
+            Require(!hub.HasModal && hub.Page==HubPage.Deck && session.DeckCopy()[0]==oldId,"closing preview does not save");
+            yield return PointerClick("この編成で決定　12/12");yield return PointerClick("決定");
             Require(session.DeckCopy().Contains(newId) && !session.DeckCopy().Contains(oldId),"saved deck");
+            var ownedIds=session.FindSpirits(-1,0,0);
+            Click("デッキ編成　→");yield return null;
+            VerifyCardPortraits(hub.transform.Find("HomeScreen/PageContent/CurrentDeck"),session.DeckCopy(),true);
+            VerifyCardPortraits(hub.GetComponentsInChildren<ScrollRect>().Single().content,ownedIds,true);
+            Click("戻る");
             Click("スピリター強化　→");yield return null;
-            Click(session.Config.catalog[newId].displayName,true);Click("強化アイテムを選択　→");
-            Click("＋");yield return Capture("06-upgrade");
+            var growthGrid=hub.GetComponentsInChildren<ScrollRect>().Single();
+            VerifyCardPortraits(growthGrid.content,ownedIds,false);
+            var registered=ownedIds.Where(id=>session.Config.catalog[id].portrait!=null).ToArray();
+            if(registered.Length>0)
+            {
+                int featured=registered[0];
+                var card=(RectTransform)growthGrid.content.Find("Spirit_"+featured);
+                float distance=growthGrid.content.rect.height-growthGrid.viewport.rect.height;
+                if(distance>0)
+                    growthGrid.verticalNormalizedPosition=Mathf.Clamp01((card.anchoredPosition.y+
+                        card.rect.height*.5f-growthGrid.viewport.rect.height*.5f)/distance);
+                card.GetComponent<Button>().onClick.Invoke();
+                var selectedCard=hub.GetComponentsInChildren<ScrollRect>().Single().content.Find("Spirit_"+featured);
+                Require(selectedCard.Find("Selected")!=null,"registered portrait selected on upgrade screen");
+                yield return Capture("06c-registered-spirit");
+            }
+            var itemSlot=hub.transform.Find("HomeScreen/PageContent/EnhancementItems/Button_強化アイテムを選択");
+            Require(itemSlot!=null && itemSlot.GetComponentsInChildren<Image>(true).All(i=>i.sprite==null) &&
+                itemSlot.GetComponentsInChildren<RawImage>(true).All(i=>i.texture==null),"enhancement item card has no artwork");
+            Debug.Log($"SPIRIT PORTRAITS PASS: {registered.Length}/{ownedIds.Length} owned spirits have registered artwork. The spirit landing, deck editor and confirmation show face crops. Enhancement shows full sprites.");
+            var growthSpirit=hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Spirit_"+newId);
+            growthSpirit.onClick.Invoke();
             int level=session.Level(newId);long cost=session.UpgradeCost(newId,2);
-            Click("強化する");Click("戻る");Require(session.Level(newId)==level,"upgrade cancellation");
-            Click("強化する");Click("決定");
-            Require(session.Level(newId)==level+2 && session.Progress.Coins==coins-cost,"upgrade confirmation");
+            int material=(int)session.Config.catalog[newId].element;
+            int stock=session.MaterialCount(material);
+            Click("強化アイテムを選択");
+            var artwork=hub.GetComponentsInChildren<RectTransform>().Single(r=>r.name=="MaterialArtwork");
+            Require(artwork.childCount==0 && artwork.GetComponent<Graphic>()==null,"blank enhancement item artwork");
+            Click("＋");yield return Capture("06a-material-picker");Click("戻る");
+            Click("強化アイテムを選択");Click("＋");Click("決定");
+            Require(session.Level(newId)==level && session.MaterialCount(material)==stock,"selecting a material spends nothing");
+            yield return InspectByHolding(hub.GetComponentsInChildren<ScrollRect>().Single().content.Find("Spirit_"+oldId),oldId,true);
+            yield return Capture("06-upgrade");
+            Click("強化");Click("戻る");Require(session.Level(newId)==level && session.MaterialCount(material)==stock,"upgrade cancellation");
+            Click("強化");Click("決定");
+            Require(session.Level(newId)==level+2*session.MaterialLevelGain && session.Progress.Coins==coins-cost && session.MaterialCount(material)==stock-2,"upgrade confirmation");
+            Click("戻る");Click("スピリター進化");
+            Require(hub.Page==HubPage.Evolution && !hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_進化").IsInteractable(),"unregistered evolution is disabled");
+            yield return InspectByHolding(hub.GetComponentsInChildren<ScrollRect>().Single().content.Find("Spirit_"+newId),newId);
+            yield return Capture("06b-evolution");Click("戻る");
             Click("ホーム");yield return PointerClick("スピリットバトル　→");Require(hub.Page==HubPage.Quests,"quest menu");
             yield return VerifyQuestCards();
             foreach (var size in new[] { new Vector2Int(480, 800), new Vector2Int(720, 900), new Vector2Int(540, 960) })
@@ -382,6 +686,9 @@ namespace Ohajiki
             Require(app.Battle!=null && app.Battle.State.Player.MaxHp==session.DeckHp,"battle deck and level transfer");
             Require(ReferenceEquals(app.Battle.Progress,session.Progress),"shared reward authority");
             Require(FindObjectsByType<EventSystem>(FindObjectsSortMode.None).Length==1,"one battle EventSystem");
+            var scenery=app.Battle.View.GetComponentsInChildren<Image>().SingleOrDefault(image=>image.name=="BattleScenery");
+            Require(scenery!=null && scenery.isActiveAndEnabled && scenery.sprite!=null && !scenery.raycastTarget,
+                "battle scenery displays artwork and allows pointer input through");
             yield return VerifyBattleHandInput();
             yield return Capture("07-battle");
             // Terminal-state fixture: reduce enemy HP, then resolve an ordinary shot to exercise rewards.
@@ -392,11 +699,16 @@ namespace Ohajiki
             Require(app.Battle.Phase==BattlePhase.Finished,"battle completion");
             Require(!app.Battle.View.Feedback.DamageCounterVisible,"result hides damage bank");
             Require(session.Progress.Coins>coins-cost && session.Progress.TotalExperience>0,"reward applied");
+            var result=app.Battle.View.transform.Find("Screen/Overlay/StageResult");
+            var next=result.Find("Button_つぎへ").GetComponent<Button>();
+            Require(!next.gameObject.activeSelf,"result animation starts before next appears");
+            yield return new WaitForSecondsRealtime(2);
+            Require(next.gameObject.activeInHierarchy,"next appears when the rewards finish");
             yield return Capture("08-result");
-            app.ReturnHome();yield return null;
+            next.onClick.Invoke();yield return null;
             Require(FindObjectsByType<EventSystem>(FindObjectsSortMode.None).Length==1,"one home EventSystem");
             Require(hub.Page==HubPage.Home && session.DeckCopy().Contains(newId),"return keeps inventory");
-            ValidateHeader();
+            ValidateFooter();
             yield return Capture("09-home-return");
             // Repeated creation/teardown and energy exhaustion must not leave a second canvas or input module.
             int remaining=session.Energy;

@@ -135,6 +135,71 @@ namespace Ohajiki.Tests
                 Assert.IsTrue(bounced); Assert.IsFalse(sim.Moving);
             }
         }
+        [TestCase(false)] [TestCase(true)]
+        public void BoostedShotContinuesPastEightSecondsUntilItsSpeedReachesZero(bool enemy)
+        {
+            var spirit=tuning.playerDeck[0];
+            spirit.baseSpeed=900;
+            tuning.deceleration=200;
+            var sim=new ShotSimulation(tuning);
+            foreach(var cell in sim.Charges)cell.Active=false;
+            sim.Prepare(enemy,312);
+            var boost=sim.Charges[0];
+            boost.Special=SpecialCharge.SpeedBoost;
+            boost.Position=sim.Position;
+            boost.Active=true;
+            sim.Charges[1].Active=true; // This off-axis cell prevents a refill.
+            Assert.IsTrue(sim.Launch(200*(enemy?Vector2.down:Vector2.up),spirit));
+            sim.Tick(8.5f);
+            Assert.AreEqual(1,sim.Collected);
+            Assert.IsTrue(sim.Moving);
+            Assert.AreEqual(550,sim.Velocity.magnitude,.5f,"2250 initial speed minus 8.5 seconds of friction");
+            sim.Tick(2.7f);
+            Assert.IsTrue(sim.Moving,"the last slow part of the trajectory is played");
+            Assert.AreEqual(10,sim.Velocity.magnitude,.5f);
+            var nearStop=sim.Position;
+            sim.Tick(.08f);
+            Assert.IsFalse(sim.Moving);
+            Assert.AreEqual(Vector2.zero,sim.Velocity);
+            Assert.AreNotEqual(nearStop,sim.Position);
+            var stopped=sim.Position;
+            sim.Tick(1f);
+            Assert.AreEqual(stopped,sim.Position);
+        }
+        [Test] public void BoostedSplitProjectileKeepsShotOpenAfterPrimaryStops()
+        {
+            var spirit=tuning.playerDeck[0];
+            spirit.baseSpeed=600;
+            tuning.deceleration=100;
+            tuning.allClearRefillDelay=60;
+            var sim=new ShotSimulation(tuning);
+            foreach(var cell in sim.Charges)cell.Active=false;
+            var split=sim.Charges[0];
+            split.Special=SpecialCharge.Split;
+            split.Position=new Vector2(sim.Position.x,250);
+            split.Active=true;
+            Assert.IsTrue(sim.Launch(Vector2.up*200,spirit));
+            for(int i=0;i<120 && sim.Projectiles.Count==1;i++)sim.Tick(1f/60);
+            Assert.AreEqual(3,sim.Projectiles.Count);
+            sim.Tick(.2f);
+            var clone=sim.Projectiles[1];
+            var boost=sim.Charges[1];
+            boost.Special=SpecialCharge.SpeedBoost;
+            boost.Position=clone.Position;
+            boost.Active=true;
+            sim.Tick(.001f);
+            Assert.Greater(clone.Velocity.magnitude,sim.Velocity.magnitude*2);
+            sim.Tick(8f);
+            Assert.IsFalse(sim.Projectiles[0].Active);
+            Assert.AreEqual(Vector2.zero,sim.Velocity);
+            Assert.IsTrue(sim.Moving && clone.Active);
+            var before=clone.Position;
+            sim.Tick(.05f);
+            Assert.AreNotEqual(before,clone.Position);
+            sim.Tick(10f);
+            Assert.IsFalse(sim.Moving);
+            Assert.IsTrue(sim.Projectiles.All(p=>!p.Active && p.Velocity==Vector2.zero));
+        }
         [TestCase(Element.Fire,1)] [TestCase(Element.Water,0)] [TestCase(Element.Neutral,0)]
         public void AllContactsCountButOnlySameElementChargesSkill(Element element,int expected)
         {

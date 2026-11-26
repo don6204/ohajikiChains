@@ -94,9 +94,30 @@ namespace Ohajiki.Tests
             session=new PlayerSession(config,tuning,()=>{reads++;return now;});
             reads=0;Assert.IsTrue(session.TryDraw(0,1,out _,out _));Assert.AreEqual(1,reads);
         }
+        [Test] public void PaidDrawsSpendOnlyPurchasedGemsAndAwardFreeBonuses()
+        {
+            var ten=config.banners[0].plays.Single(p=>p.drawCount==10);
+            ten.paidOnly=true;
+            Assert.IsFalse(session.TryDraw(0,10,out _,out _));
+            Assert.IsTrue(session.ApplyShop(ShopCurrency.SimulatedYen,1000,
+                new[]{new ShopReward{kind=ShopRewardKind.Gems,amount=55}},out _));
+            Assert.IsTrue(session.TryDraw(0,10,out var receipt,out string reason),reason);
+            Assert.AreEqual(5,session.PaidGems);
+            Assert.AreEqual(500+receipt.Bonus,session.FreeGems);
+            Assert.IsTrue(session.TryDraw(1,1,out _,out _));
+            Assert.AreEqual(5,session.PaidGems);
+            Assert.IsTrue(session.ApplyShop(ShopCurrency.Gems,session.FreeGems+2,Array.Empty<ShopReward>(),out _));
+            Assert.AreEqual(0,session.FreeGems);
+            Assert.AreEqual(3,session.PaidGems);
+        }
         [Test] public void MasterConfigurationRejectsUnsupportedOrAmbiguousOptions()
         {
-            config.banners[0].plays[0].paidOnly=true;Assert.IsFalse(config.Validate(out string error));StringAssert.Contains("有償",error);
+            config.banners[0].plays[0].paidOnly=true;
+            Assert.IsTrue(config.Validate(out string error),error);
+            int balance=session.Gems;
+            Assert.IsFalse(session.TryDraw(0,1,out _,out error));
+            StringAssert.Contains("有償",error);
+            Assert.AreEqual(balance,session.Gems);
             config.banners[0].plays[0].paidOnly=false;config.banners[0].plays[1].id="first";Assert.IsFalse(config.Validate(out _));
             config.banners[0].plays[1].id="single";config.banners[0].plays[1].drawCount=2;Assert.IsFalse(config.Validate(out _));
             config.banners[0].plays[1].drawCount=1;config.banners[0].pool[0].quantity=0;Assert.IsFalse(config.Validate(out _));

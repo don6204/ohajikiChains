@@ -24,7 +24,10 @@ namespace Ohajiki
         [Range(20, 30)] public float chargeRadius = 22;
         [Tooltip("見た目は円、当たり判定は軸に平行な四角形。各Radiusは半辺の長さ")]
         public bool squareHitboxes=true;
+        // Existing master workbooks import both fields by name. Flight ends at rest in ShotSimulation.
+        [Tooltip("旧マスター読込用。現在のショット時間には影響しません。")]
         [Min(.1f)] public float maximumShotSeconds = 8;
+        [Tooltip("旧マスター読込用。現在の停止判定には影響しません。")]
         [Min(1)] public float stopSpeed = 35;
         [Min(1)] public float minimumSwipe = 25;
         [Min(1)] public float minimumForwardSwipe = 15;
@@ -57,6 +60,7 @@ namespace Ohajiki
         [Range(.6f, .85f)] public float boardTop = .78f;
         [Header("全消し / ゲーム内時間")]
         [Min(.1f)] public float allClearRefillDelay = 5;
+        [Min(1)] public float allClearAttackMultiplier = 1.15f;
         [Range(1, 2)] public float allClearBannerSeconds = 1.5f;
         public Vector4 elementWeights = Vector4.one;
         [Range(.04f, .2f)] public float launchInset = .1f;
@@ -74,8 +78,8 @@ namespace Ohajiki
         [Range(4,32)] public int contactEffectPoolSize=16;
         [HideInInspector] public float damageNumberPunch;
         [Min(1)] public float damageCounterSpeed=14;
-        [Tooltip("ダメージ加算UIの数字が黄→オレンジ→赤になる表示上の基準。計算には影響しません")]
-        [Min(1)] public int damageColorFullAt=600;
+        [Tooltip("赤に達するダメージ。色の間隔はこの値の3分の1。")]
+        [Min(1)] public int damageColorFullAt=9000;
         [Range(-180,180)] public float damageNumberTilt=-17;
         [Min(1)] public int damageSizeStep=500;
         [Min(0)] public float damageSizeIncrement=.1f;
@@ -131,9 +135,10 @@ namespace Ohajiki
             if (specialTotal > 1 || maximumProjectiles < 3 || maximumTraps < 1 || maximumShotSpeed <= 0 ||
                 specialAttackMultiplier < 1 || specialSpeedMultiplier < 1 || specialSplitTotal < 2 ||
                 maximumContactMultiplier < 1 || trapRadius <= 0 || boardColumns < 2 || boardRows < 2 ||
-                shotRadius <= 0 || maximumShotSeconds <= 0)
+                shotRadius <= 0 || deceleration <= 0 || float.IsNaN(deceleration) || float.IsInfinity(deceleration))
             { error = "特殊効果または盤面の調整値が不正です"; return false; }
-            if (float.IsNaN(allClearRefillDelay) || float.IsInfinity(allClearRefillDelay) || allClearRefillDelay < .1f ||
+            if (float.IsNaN(allClearAttackMultiplier) || float.IsInfinity(allClearAttackMultiplier) || allClearAttackMultiplier < 1 ||
+                float.IsNaN(allClearRefillDelay) || float.IsInfinity(allClearRefillDelay) || allClearRefillDelay < .1f ||
                 float.IsNaN(allClearBannerSeconds) || allClearBannerSeconds < 1 || allClearBannerSeconds > 2)
             { error = "全消しの再配置待機時間、または表示時間が不正です"; return false; }
             error = null; return true;

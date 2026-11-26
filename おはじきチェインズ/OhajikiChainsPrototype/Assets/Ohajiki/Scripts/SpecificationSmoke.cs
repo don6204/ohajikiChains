@@ -36,7 +36,8 @@ namespace Ohajiki
             switch(kind)
             {
                 case ShopRewardKind.Medals:return session.Progress.Coins;
-                case ShopRewardKind.Gems:return session.Gems;
+                case ShopRewardKind.Gems:return session.FreeGems;
+                case ShopRewardKind.PaidGems:return session.PaidGems;
                 case ShopRewardKind.ShiningStones:return session.ShiningStones;
                 case ShopRewardKind.EventPoints:return session.EventPoints;
                 default:return session.MaterialCount((int)kind-(int)ShopRewardKind.FirePower);
@@ -97,10 +98,14 @@ namespace Ohajiki
         {
             var battle=app.Battle;
             battle.State.Enemy.Receive(battle.State.Enemy.MaxHp-1);
-            Require(battle.Shoot(new Vector2(90,450)),"launch playable quest");
-            float deadline=Time.realtimeSinceStartup+35;
+            var simulation=battle.Simulation;
+            var target=simulation.Charges.Where(charge=>charge.Active)
+                .OrderBy(charge=>(charge.Position-simulation.Position).sqrMagnitude).First();
+            Require(battle.Shoot((target.Position-simulation.Position).normalized*450),"launch playable quest");
+            // Random speed boosts, splits and refills can extend a real shot.
+            float deadline=Time.realtimeSinceStartup+100;
             while(battle.Phase!=BattlePhase.Finished&&Time.realtimeSinceStartup<deadline)yield return null;
-            Require(battle.Phase==BattlePhase.Finished&&battle.State.Won,"quest completes after a real shot");
+            Require(battle.Phase==BattlePhase.Finished&&battle.State.Won,$"quest completes after a real shot (phase={battle.Phase}, hits={simulation.Collected}, moving={simulation.Moving}, enemy HP={battle.State.Enemy.Hp})");
         }
         IEnumerator Flow()
         {

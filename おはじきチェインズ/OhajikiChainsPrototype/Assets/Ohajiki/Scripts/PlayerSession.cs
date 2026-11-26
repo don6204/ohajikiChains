@@ -15,6 +15,13 @@ namespace Ohajiki
         DateTimeOffset energyUpdatedAt;
         public int Energy { get {RefreshEnergy();return energy;} private set {energy=value;} }
         public int Gems { get; private set; }
+        public int PaidGems { get; private set; }
+        public int FreeGems => Gems-PaidGems;
+        void SpendGems(int amount,bool paidOnly=false)
+        {
+            PaidGems-=paidOnly?amount:Math.Max(0,amount-FreeGems);
+            Gems-=amount;
+        }
         public int ShiningStones { get; private set; }
         public int EventPoints { get; private set; }
         public ShopState Shop { get; }

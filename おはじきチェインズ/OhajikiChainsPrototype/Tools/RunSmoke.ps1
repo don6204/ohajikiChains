@@ -4,14 +4,14 @@ param(
     [int]$TimeoutSeconds = 900,
     [string]$ReviewDirectory,
     [string]$BuildDirectory,
-    [string]$PlayerFileName = 'Windows-V8.6.exe'
+    [string]$PlayerFileName = 'Windows-V0.9.104.exe'
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$buildRoot = Join-Path $projectRoot 'Build\Windows-V8.6_Rocket'
+$buildRoot = Join-Path $projectRoot 'Build\Windows-V0.9.104'
 if ($BuildDirectory) { $buildRoot = [System.IO.Path]::GetFullPath($BuildDirectory) }
 $playerPath = Join-Path $buildRoot $PlayerFileName
-$reviewRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot '..\Review\Windows-V8.6_Rocket'))
+$reviewRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot '..\Review\20261125_V0.9.104'))
 if ($ReviewDirectory) { $reviewRoot = [System.IO.Path]::GetFullPath($ReviewDirectory) }
 New-Item -ItemType Directory -Path $reviewRoot -Force | Out-Null
 if (-not (Test-Path -LiteralPath $playerPath -PathType Leaf)) { throw "Build missing: $playerPath" }

@@ -3,7 +3,7 @@ using TMPro;
 using UnityEngine;
 namespace Ohajiki
 {
-    public enum SummonPhase { Approach, Drop, Release, Reveal, Summary }
+    public enum SummonPhase { Approach, AwaitTap, Drop, Release, Reveal }
     public sealed class GachaSequence : MonoBehaviour
     {
         public SummonPhase Phase { get; private set; }
@@ -11,27 +11,43 @@ namespace Ohajiki
         public GachaReceipt Receipt { get; private set; }
         public GachaStage3D Stage { get; private set; }
         HubWidgets ui;SpiritUiSkin skin;PlayerSession session;Action finished;
-        RectTransform root,revealLayer,art;
+        RectTransform revealLayer,art;
         UnityEngine.UI.Image flash,halo;
         UnityEngine.UI.Image[] rays;
         UnityEngine.UI.Button next,skip;
+        UnityEngine.UI.Button tapSurface;
         TMP_Text stageTitle,stageSubtitle,rarity;
         CanvasGroup revealGroup;
+        const float RevealPortraitY=754f;
         float age,clock;
         bool complete;
         public void Initialize(HubWidgets ui,SpiritUiSkin skin,PlayerSession session,GachaReceipt receipt,Action finished)
         {
-            this.ui=ui;this.skin=skin;this.session=session;Receipt=receipt;this.finished=finished;root=(RectTransform)transform;
-            Stage=gameObject.AddComponent<GachaStage3D>();Stage.Initialize(root,ui);
-            revealLayer=ui.Rect(root,"Summon reveal",0,0,720,1280);
+            this.ui=ui;this.skin=skin;this.session=session;Receipt=receipt;this.finished=finished;
+            var root=(RectTransform)transform;
+            var size=root.rect.size;
+            Stage=gameObject.AddComponent<GachaStage3D>();Stage.Initialize(root,ui,skin.Glow.texture);
+            revealLayer=ui.Rect(root,"Summon reveal",0,0,size.x,size.y);
             revealGroup=revealLayer.gameObject.AddComponent<CanvasGroup>();
             halo=skin.Image(root,"Release radiance",skin.Glow,360,640,900,900,Color.clear,true);
             rays=new UnityEngine.UI.Image[MasterConstants.GetInt("GachaSequence.releaseRayCount",24)];
             for(int i=0;i<rays.Length;i++)rays[i]=skin.Image(root,"Release spark",i%2==0?skin.Star:skin.Shard,360,640,20,80,Color.clear,true);
-            flash=skin.Image(root,"Warm release flash",null,0,0,720,1280,Color.clear);
-            stageTitle=ui.Label(root,"精霊の遺跡",36,1060,648,88,43,Color.white,true);skin.Text(stageTitle,true);
-            stageSubtitle=ui.Label(root,"SPIRIT SUMMON",40,1010,640,55,22,new Color(1,.92f,.5f),true);skin.Text(stageSubtitle,true);
-            skip=ui.Button(root,"スキップ",530,1185,156,58,Skip,true,SpiritUiSkin.Paper);
+            flash=skin.Image(root,"Warm release flash",null,0,0,0,0,Color.clear);
+            flash.rectTransform.anchorMax=Vector2.one;
+            stageTitle=ui.Label(root,"精霊の遺跡",36,size.y-162,648,80,43,Color.white,true);skin.Text(stageTitle,true);
+            stageSubtitle=ui.Label(root,"SPIRIT SUMMON",40,size.y-214,640,52,22,new Color(1,.92f,.5f),true);skin.Text(stageSubtitle,true);
+            var tapRect=ui.Rect(root,"Button_タップ！",0,0,size.x,size.y);
+            var tapImage=tapRect.gameObject.AddComponent<UnityEngine.UI.Image>();
+            tapImage.color=Color.clear;
+            tapSurface=tapRect.gameObject.AddComponent<UnityEngine.UI.Button>();
+            tapSurface.targetGraphic=tapImage;
+            tapSurface.transition=UnityEngine.UI.Selectable.Transition.None;
+            tapSurface.onClick.AddListener(()=>{if(Phase==SummonPhase.AwaitTap)Begin(SummonPhase.Drop);});
+            var prompt=ui.Label(tapRect,"タップ！",0,(size.y-140)*.5f,size.x,140,76,Color.white,true);
+            skin.Text(prompt,true);
+            skip=ui.Button(root,"スキップ",530,-77,156,58,Skip,true,SpiritUiSkin.Paper);
+            var skipRect=(RectTransform)skip.transform;
+            skipRect.anchorMin=skipRect.anchorMax=Vector2.up;
             Begin(SummonPhase.Approach);
         }
         SpiritDefinition Current=>session.Config.catalog[Receipt.SpiritIds[RevealIndex]];
@@ -39,68 +55,47 @@ namespace Ohajiki
         {
             Phase=phase;age=0;
             flash.color=halo.color=Color.clear;foreach(var ray in rays)ray.color=Color.clear;
-            bool film=phase==SummonPhase.Approach || phase==SummonPhase.Drop || phase==SummonPhase.Release;
+            bool film=phase!=SummonPhase.Reveal;
+            tapSurface.gameObject.SetActive(phase==SummonPhase.AwaitTap);
             Stage.Show(film);revealLayer.gameObject.SetActive(!film);
             stageTitle.gameObject.SetActive(film);stageSubtitle.gameObject.SetActive(film);
-            skip.gameObject.SetActive(phase!=SummonPhase.Summary);
             if(film)
             {
-                Stage.SetSpirit(Current);
-                stageTitle.text=phase==SummonPhase.Approach?"精霊の遺跡":phase==SummonPhase.Drop?"想いが、宿る。":"解き放て！";
+                if(phase==SummonPhase.Drop)Stage.SetOrbRarity(Current.rarity);
+                Stage.Film(phase,0,clock);
+                stageTitle.text=(phase==SummonPhase.Approach || phase==SummonPhase.AwaitTap)?"精霊の遺跡":phase==SummonPhase.Drop?"想いが、宿る。":"解き放て！";
                 stageSubtitle.text=Receipt.SpiritIds.Count==10?$"SPIRIT SUMMON  {RevealIndex+1} / 10":"SPIRIT SUMMON";
             }
-            else if(phase==SummonPhase.Reveal)BuildReveal();
-            else BuildSummary();
+            else BuildReveal();
         }
         void ClearReveal(){foreach(Transform child in revealLayer){child.gameObject.SetActive(false);Destroy(child.gameObject);}}
         void BuildReveal()
         {
             ClearReveal();skin.Backdrop(revealLayer,false);
             var spirit=Current;
-            skin.Halo(revealLayer,new Vector2(360,734),580,spirit.rarity>=4?SpiritUiSkin.Gold:HubWidgets.Elements[(int)spirit.element]);
-            ui.Panel(revealLayer,"Result name plate",40,257,640,237,new Color(1,.97f,.83f,.96f));
-            var portrait=skin.Image(revealLayer,"Full spirit reveal",spirit.portrait,360,758,485,565,Color.white,true);
+            skin.Halo(revealLayer,new Vector2(360,RevealPortraitY),575,spirit.rarity>=4?SpiritUiSkin.Gold:HubWidgets.Elements[(int)spirit.element]);
+            var namePlate=ui.Plate(revealLayer,"Result name plate",40,235,640,214,SpiritMenuPlate.Face.Panel);
+            var portrait=skin.Image(revealLayer,"Full spirit reveal",spirit.portrait,360,RevealPortraitY,510,480,Color.white,true);
             portrait.preserveAspect=true;portrait.enabled=spirit.portrait!=null;art=portrait.rectTransform;
-            var newText=ui.Label(revealLayer,Receipt.NewSpirits[RevealIndex]?"NEW SPIRIT!":"SPIRIT GET!",40,1080,640,84,44,SpiritUiSkin.Gold,true);skin.Text(newText,true);
-            rarity=ui.Label(revealLayer,new string('★',spirit.rarity),42,1005,636,72,42,SpiritUiSkin.Gold,true);skin.Text(rarity,true);
-            ui.Label(revealLayer,spirit.displayName+(Receipt.Quantities[RevealIndex]>1?" ×"+Receipt.Quantities[RevealIndex]:""),62,386,596,90,40,SpiritUiSkin.Ink,true);
-            ui.Label(revealLayer,"を手に入れた",62,332,596,54,25,SpiritUiSkin.Muted,true);
-            ui.Label(revealLayer,$"{new[]{"火","水","木"}[(int)spirit.element]}属性　/　★{spirit.rarity}"+
-                (Receipt.SpiritIds.Count==10?$"　 {RevealIndex+1} / 10":""),62,275,596,50,24,SpiritUiSkin.Ink,true);
+            var newText=ui.Label(revealLayer,Receipt.NewSpirits[RevealIndex]?"NEW SPIRIT!":"SPIRIT GET!",40,1132,640,70,44,SpiritUiSkin.Gold,true);skin.Text(newText,true);
+            rarity=ui.Label(revealLayer,new string('★',spirit.rarity),42,1056,636,76,42,SpiritUiSkin.Gold,true);skin.Text(rarity,true);
+            ui.Label(namePlate,spirit.displayName+(Receipt.Quantities[RevealIndex]>1?" ×"+Receipt.Quantities[RevealIndex]:""),22,112,596,84,40,SpiritUiSkin.Ink,true);
+            ui.Label(namePlate,"を手に入れた",22,63,596,49,25,SpiritUiSkin.Muted,true);
+            ui.Label(namePlate,$"{new[]{"火","水","木"}[(int)spirit.element]}属性　/　★{spirit.rarity}"+
+                (Receipt.SpiritIds.Count==10?$"　 {RevealIndex+1} / 10":""),22,13,596,49,24,SpiritUiSkin.Ink,true);
             next=ui.Button(revealLayer,"つぎへ",130,135,460,86,Next,true,SpiritUiSkin.Accent);
             next.interactable=false;revealGroup.alpha=0;
-            ui.Label(revealLayer,Receipt.SpiritIds.Count==10?"1体ずつ確認 / スキップで10体の結果へ":"宝石消費・獲得は反映済み",45,62,630,50,18,SpiritUiSkin.Muted,true);
-        }
-        void BuildSummary()
-        {
-            ClearReveal();skin.Backdrop(revealLayer,false);revealGroup.alpha=1;
-            ui.Panel(revealLayer,"Ten summon results",28,243,664,807,SpiritUiSkin.Panel);
-            ui.Label(revealLayer,"ガチャ結果",45,1090,630,90,44,SpiritUiSkin.Ink,true);
-            ui.Label(revealLayer,$"10体のスピリターを獲得！",45,1030,630,65,25,SpiritUiSkin.Muted,true);
-            for(int i=0;i<Receipt.SpiritIds.Count;i++)
-            {
-                int id=Receipt.SpiritIds[i];var spirit=session.Config.catalog[id];
-                float x=44+(i%5)*127,y=665-(i/5)*330;
-                var cell=ui.Panel(revealLayer,"Result "+i,x,y,122,300,Color.Lerp(SpiritUiSkin.Paper,HubWidgets.Elements[(int)spirit.element],.10f));
-                var ball=ui.Rect(cell,"Spirit ball",9,149,104,104).gameObject.AddComponent<SpiritBallVisual>();ball.Initialize(skin);ball.Show(spirit);
-                ui.Label(cell,new string('★',spirit.rarity),2,109,118,40,18,SpiritUiSkin.Ink,true);
-                ui.Label(cell,spirit.displayName+(Receipt.Quantities[i]>1?" ×"+Receipt.Quantities[i]:""),8,31,106,81,19,SpiritUiSkin.Ink,true);
-                if(Receipt.NewSpirits[i])ui.Label(cell,"NEW",8,254,106,35,19,new Color(.84f,.25f,.045f),true);
-            }
-            ui.Label(revealLayer,$"宝石 −{Receipt.Cost}　おまけ ＋{Receipt.Bonus}\n現在の宝石 {session.Gems}個",45,222,630,95,24,SpiritUiSkin.Ink,true);
-            next=ui.Button(revealLayer,"つぎへ",130,110,460,86,Finish,true,SpiritUiSkin.Accent);
         }
         public void Skip()
         {
-            if(complete || Phase==SummonPhase.Summary)return;
-            if(Receipt.SpiritIds.Count==10)Begin(SummonPhase.Summary);
+            if(complete)return;
+            if(Receipt.SpiritIds.Count==10)Finish();
             else if(Phase!=SummonPhase.Reveal)Begin(SummonPhase.Reveal);
         }
         public void Next()
         {
             if(complete || Phase!=SummonPhase.Reveal || age<MasterConstants.GetFloat("GachaSequence.revealNextDelay",.45f))return;
-            if(Receipt.SpiritIds.Count==1){Finish();return;}
-            if(RevealIndex+1==Receipt.SpiritIds.Count){Begin(SummonPhase.Summary);return;}
+            if(RevealIndex+1==Receipt.SpiritIds.Count){Finish();return;}
             RevealIndex++;Begin(SummonPhase.Drop);
         }
         void Finish(){if(complete)return;complete=true;finished?.Invoke();}
@@ -110,16 +105,17 @@ namespace Ohajiki
             float dt=Mathf.Min(Time.unscaledDeltaTime,.05f);age+=dt;clock+=dt;
             float duration=Phase==SummonPhase.Approach?MasterConstants.GetFloat("GachaSequence.approachSeconds",3.5f):
                 Phase==SummonPhase.Drop?MasterConstants.GetFloat("GachaSequence.dropSeconds",1.25f):MasterConstants.GetFloat("GachaSequence.releaseSeconds",.7f);
-            if(Phase==SummonPhase.Approach || Phase==SummonPhase.Drop || Phase==SummonPhase.Release)
+            if(Phase==SummonPhase.AwaitTap)Stage.Film(Phase,1,clock);
+            else if(Phase==SummonPhase.Approach || Phase==SummonPhase.Drop || Phase==SummonPhase.Release)
             {
-                Stage.Film((int)Phase,Mathf.Clamp01(age/duration),clock);
+                Stage.Film(Phase,Mathf.Clamp01(age/duration),clock);
                 if(age>=duration)Begin((SummonPhase)((int)Phase+1));
             }
             if(Phase==SummonPhase.Reveal)
             {
                 revealGroup.alpha=Mathf.Clamp01(age/MasterConstants.GetFloat("GachaSequence.revealFadeSeconds",.22f));next.interactable=age>=MasterConstants.GetFloat("GachaSequence.revealNextDelay",.45f);
                 art.localScale=Vector3.one*(1+MasterConstants.GetFloat("GachaSequence.revealScalePunch",.23f)*Mathf.Exp(-age*MasterConstants.GetFloat("GachaSequence.revealScaleDecay",6)));
-                art.anchoredPosition=new Vector2(360,758+Mathf.Sin(clock*1.5f)*5);
+                art.anchoredPosition=new Vector2(360,RevealPortraitY+Mathf.Sin(clock*1.5f)*5);
                 rarity.maxVisibleCharacters=Mathf.Clamp(1+Mathf.FloorToInt(age/MasterConstants.GetFloat("GachaSequence.rarityCharacterInterval",.14f)),1,Current.rarity);
             }
             float burst=Phase==SummonPhase.Release?Mathf.Sin(Mathf.Clamp01(age/MasterConstants.GetFloat("GachaSequence.releaseSeconds",.7f))*Mathf.PI):

@@ -18,11 +18,33 @@ namespace Ohajiki
             Participants=Array.AsReadOnly(participants);
         }
     }
+    public sealed class StageReward
+    {
+        public string Name { get; }
+        public long Quantity { get; }
+        public UnityEngine.Sprite Icon { get; }
+
+        public StageReward(string name,long quantity,UnityEngine.Sprite icon)
+        { Name=name;Quantity=quantity;Icon=icon; }
+
+        public static StageReward Item(ShopRewardKind kind,long quantity)
+        {
+            var icon=MasterGameData.FindItem(kind)?.texture;
+            if(!icon && UnityEngine.Application.isPlaying)
+            {
+                if(kind==ShopRewardKind.Medals)icon=UnityEngine.Resources.Load<UnityEngine.Sprite>("UI/HomeScreen/Medal");
+                if(kind==ShopRewardKind.Gems)icon=UnityEngine.Resources.Load<UnityEngine.Sprite>("UI/HomeScreen/Gem");
+            }
+            return new StageReward(PlayerSession.QuestRewardName(kind),quantity,icon);
+        }
+    }
     public sealed class QuestReceipt
     {
         public bool Won { get; internal set; }
         public bool FirstClear { get; internal set; }
         public int SpiritIndex { get; internal set; } = -1;
+        public int Experience { get; internal set; }
+        public IReadOnlyList<StageReward> Rewards { get; internal set; } = Array.Empty<StageReward>();
         public string Summary { get; internal set; }
     }
     public sealed partial class PlayerSession
@@ -60,7 +82,7 @@ namespace Ohajiki
             reason=null;
             if(Energy>=MaximumEnergy){reason="エネルギーは満タンです";return false;}
             if(Gems<Config.energyRefillGems){reason="宝石が不足しています";return false;}
-            Gems-=Config.energyRefillGems;Energy=MaximumEnergy;return true;
+            SpendGems(Config.energyRefillGems);Energy=MaximumEnergy;return true;
         }
         public QuestReceipt CompleteQuest(QuestRun run,bool won,BattleTuning tuning)
         {
@@ -89,7 +111,11 @@ namespace Ohajiki
             if(q.shiningStones>0)summary+=$"\n輝く石 +{q.shiningStones}";
             if(spirit>=0)summary+="\nスピリター獲得："+Config.catalog[spirit].displayName;
             if(first)summary+="\n初回クリア！";
-            return new QuestReceipt{Won=true,FirstClear=first,SpiritIndex=spirit,Summary=summary};
+            var rows=new List<StageReward>();
+            if(q.medals>0)rows.Add(StageReward.Item(ShopRewardKind.Medals,q.medals));
+            foreach(var item in rewards)rows.Add(StageReward.Item(item.kind,item.amount));
+            if(spirit>=0)rows.Add(SpiritReward(spirit,1));
+            return new QuestReceipt{Won=true,FirstClear=first,SpiritIndex=spirit,Summary=summary,Experience=q.experience,Rewards=rows};
         }
         QuestReceipt CompleteMasterQuest(QuestRun run,bool first,BattleTuning tuning)
         {
@@ -125,13 +151,23 @@ namespace Ohajiki
             foreach(var reward in run.PlannedMasterSpirits)copies[reward.Key]+=reward.Value;
             clearedQuests.Add(q.id);ActiveQuestRun=null;
             string summary=$"{q.DisplayTitle}\nEXP +{q.experience}";
+            var rows=new List<StageReward>();
             foreach(var group in run.PlannedMasterItems.GroupBy(r=>r.kind))
-                summary+=$"\n{QuestRewardName(group.Key)} +{group.Sum(r=>(long)r.amount):N0}";
+            {
+                long count=group.Sum(r=>(long)r.amount);
+                if(count>0)rows.Add(StageReward.Item(group.Key,count));
+            }
             foreach(var reward in run.PlannedMasterSpirits)
-                summary+=$"\n{Config.catalog[reward.Key].displayName} ×{reward.Value}";
+                if(reward.Value>0)rows.Add(SpiritReward(reward.Key,reward.Value));
+            foreach(var row in rows)summary+=$"\n{row.Name} ×{row.Quantity:N0}";
             if(first)summary+="\n初回クリア！";
             return new QuestReceipt{Won=true,FirstClear=first,
-                SpiritIndex=run.PlannedMasterSpirits.Count==0?-1:run.PlannedMasterSpirits.First().Key,Summary=summary};
+                Experience=q.experience,Rewards=rows,SpiritIndex=run.PlannedMasterSpirits.Count==0?-1:run.PlannedMasterSpirits.First().Key,Summary=summary};
+        }
+        StageReward SpiritReward(int index,int count)
+        {
+            var spirit=Config.catalog[index];
+            return new StageReward(spirit.displayName,count,spirit.portrait);
         }
         public static string QuestRewardName(ShopRewardKind kind)
         {
@@ -140,6 +176,7 @@ namespace Ohajiki
             {
                 case ShopRewardKind.Medals:fallback="メダル";break;
                 case ShopRewardKind.Gems:fallback="宝石";break;
+                case ShopRewardKind.PaidGems:fallback="有償宝石";break;
                 case ShopRewardKind.ShiningStones:fallback="輝く石";break;
                 case ShopRewardKind.EventPoints:fallback="イベントポイント";break;
                 default:fallback=new[]{"火","水","木","全"}[(int)kind-(int)ShopRewardKind.FirePower]+"パワー";break;

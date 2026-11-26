@@ -27,6 +27,8 @@ namespace Ohajiki
         UnityEngine.UI.Image[] flightTail;
         TMP_Text flightNumber;
         TMP_Text number,celebration,allClear;
+        RectTransform allClearGroup;
+        UnityEngine.UI.Image allClearRing,allClearFlash;
         Burst[] bursts;
         // Leave room for the entire burst at the highest size tier and peak contact pulse.
         readonly Vector2 bankCenter = new Vector2(535, 928);
@@ -46,9 +48,7 @@ namespace Ohajiki
         public int DamageTarget=>lastTarget;
         public int ContactCount=>lastContacts;
         public int DisplayedDamage=>lastTarget;
-        public int DamageColorFullAt=>Mathf.Max(1,tuning.damageColorFullAt);
-        internal Color DamageColor(int amount) => Color.Lerp(new Color(1,.88f,.08f),new Color(1,.08f,.035f),
-            (float)amount / DamageColorFullAt);
+        public int DamageColorStep=>Mathf.Max(1,Mathf.RoundToInt(tuning.damageColorFullAt/3f));
         // Planner-approved steps: 500 damage adds 10%, capped at +50%.
         public float DamageSizeMultiplier=>Mathf.Min(tuning.damageSizeMaximum,1+(lastTarget/Mathf.Max(1,tuning.damageSizeStep))*tuning.damageSizeIncrement);
         public bool DamageVisualsVisible=>flightNumber.gameObject.activeInHierarchy || impactBurst.color.a>0 || impactRing.color.a>0;
@@ -111,12 +111,14 @@ namespace Ohajiki
             for(int i=0;i<flightTail.Length;i++)flightTail[i]=Graphic(transform,"Damage comet tail",skin.Glow,Vector2.zero,100);
             flightGlow=Graphic(transform,"Damage comet glow",skin.Glow,Vector2.zero,180);
             flightCore=Graphic(transform,"Damage comet core",skin.Star,Vector2.zero,90);
-            flightNumber=Label(transform,"",Vector2.zero,new Vector2(230,110),64,DamageColor(0));
+            flightNumber=Label(transform,"",Vector2.zero,new Vector2(230,110),64,DamageTextTint.PaleYellow);
             flightNumber.name="Flying damage number";
             flightNumber.enableAutoSizing=true;flightNumber.fontSizeMin=30;flightNumber.fontSizeMax=64;
-            var allClearViewport=ui.Rect(transform,"AllClearViewport",0,521,720,200);
-            allClearViewport.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
-            allClear=Label(allClearViewport,"全消し",new Vector2(930,100),new Vector2(420,150),96,gold);
+            Vector2 fieldCenter=transform.InverseTransformPoint(rocketLayer.TransformPoint(rocketLayer.rect.center));
+            allClearGroup=ui.Rect(transform,"AllClearImpact",fieldCenter.x,fieldCenter.y,0,0);
+            allClearFlash=Graphic(allClearGroup,"Gold flash",skin.Burst,Vector2.zero,260);
+            allClearRing=Graphic(allClearGroup,"Gold wave",skin.Ring,Vector2.zero,240);
+            allClear=Label(allClearGroup,"全消し",Vector2.zero,new Vector2(420,150),96,gold);
             allClear.gameObject.name="AllClearText";
             allClear.textWrappingMode=TextWrappingModes.NoWrap;
             allClear.raycastTarget=false;
@@ -138,9 +140,10 @@ namespace Ohajiki
             lastTarget=lastContacts=lastTier=0;lastLevel=1;damagePulseAge=DamagePulseSeconds;
             impactAge=MasterConstants.GetFloat("BattleFeedback.impactVisualSeconds",.55f);
             celebrateAge=MasterConstants.GetFloat("BattleFeedback.celebrationSeconds",.72f);lockAge=10;
-            allClearAge=0;allClear.gameObject.SetActive(false);
+            allClearAge=0;allClearGroup.gameObject.SetActive(false);
             bank.anchoredPosition=bankCenter;bank.localRotation=Quaternion.identity;
             number.text="0";number.rectTransform.localScale=Vector3.one;
+            DamageTextTint.Apply(number,0,DamageColorStep);
             number.rectTransform.anchoredPosition=numberCenter;number.rectTransform.localRotation=Quaternion.Euler(0,0,NumberTilt);
             celebration.text="";
             impactRing.color=impactBurst.color=beam.color=chargeOrb.color=Color.clear;
@@ -153,14 +156,27 @@ namespace Ohajiki
         public void ShowAllClear()
         {
             allClearAge=0;
-            allClear.rectTransform.anchoredPosition=new Vector2(930,100);
-            allClear.gameObject.SetActive(true);
+            allClearGroup.gameObject.SetActive(true);
+            AnimateAllClear(0);
+        }
+        void AnimateAllClear(float progress)
+        {
+            float attack=Mathf.SmoothStep(0,1,Mathf.Clamp01(progress/.10f));
+            float settle=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.10f,.29f,progress));
+            float fade=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.74f,1,progress));
+            allClear.rectTransform.localScale=Vector3.one*(Mathf.Lerp(.35f,1.42f,attack)-.42f*settle);
+            allClear.alpha=fade;
+            float wave=Mathf.Clamp01(progress/.48f);
+            allClearRing.rectTransform.localScale=Vector3.one*Mathf.Lerp(.18f,1.52f,1-(1-wave)*(1-wave));
+            allClearRing.color=Alpha(gold,.86f*(1-wave)*(1-wave));
+            allClearFlash.rectTransform.localScale=Vector3.one*Mathf.Lerp(.3f,1.32f,attack);
+            allClearFlash.color=Alpha(new Color(1,.90f,.42f),.77f*(1-wave));
+            if(progress>=1)allClearGroup.gameObject.SetActive(false);
         }
         public void MoveShot(Vector2 position)=>shotPosition=board.anchoredPosition+position;
         public void SetPaused(bool value)=>paused=value;
         void AnimateDamageCounter()
         {
-            number.color=DamageColor(lastTarget);
             float pulse=1-Mathf.SmoothStep(0,1,Mathf.Clamp01(damagePulseAge/DamagePulseSeconds));
             float scale=DamageRestScale*DamageSizeMultiplier*(1+.24f*pulse);
             bank.localScale=new Vector3(scale,scale,1);
@@ -176,10 +192,12 @@ namespace Ohajiki
             if(tier>lastTier || levelUp)
             {
                 celebration.text=tier>lastTier?$"{contacts} CHAIN!":$"SKILL Lv{level} UP!";
+                DamageTextTint.ResetStroke(celebration);
                 celebrateAge=0;celebration.color=tier>lastTier?gold:new Color(.55f,1,.64f);
             }
             lastTarget=total;lastContacts=contacts;lastLevel=level;lastTier=tier;
             number.text=total.ToString("N0");
+            DamageTextTint.Apply(number,total,DamageColorStep);
             if(delta>0)damagePulseAge=0;
             AnimateDamageCounter();
             var b=bursts[burstCursor++%bursts.Length];b.age=0;b.rotation=contacts*29;b.active=true;
@@ -187,21 +205,22 @@ namespace Ohajiki
             b.scale=(same?MasterConstants.GetFloat("BattleFeedback.sameContactScale",1.15f):MasterConstants.GetFloat("BattleFeedback.otherContactScale",.82f))*
                 (levelUp?MasterConstants.GetFloat("BattleFeedback.skillLevelUpScale",1.2f):1)*tuning.contactEffectIntensity;
             b.root.anchoredPosition=b.origin;b.root.gameObject.SetActive(true);
-            b.number.text=$"+{delta:N0}";b.number.color=DamageColor(delta);
+            b.number.text=$"+{delta:N0}";DamageTextTint.Apply(b.number,delta,DamageColorStep);
             AnimateBurst(b,0);
         }
         public void LockTotal(int total)
         {
             charging=true;lastTarget=total;lockAge=0;
-            number.text=total.ToString("N0");AnimateDamageCounter();
+            number.text=total.ToString("N0");DamageTextTint.Apply(number,total,DamageColorStep);AnimateDamageCounter();
             flightNumber.text=number.text;
-            flightNumber.color=number.color;
+            DamageTextTint.Apply(flightNumber,total,DamageColorStep);
             chargeStart=shotPosition;
-            celebration.text=$"{total:N0} DAMAGE";celebrateAge=0;celebration.color=number.color;
+            celebration.text=$"{total:N0} DAMAGE";celebrateAge=0;DamageTextTint.Apply(celebration,total,DamageColorStep);
         }
         public void Impact(bool isSkill,bool isEnemy,bool support)
         {
             HideFlight();
+            celebration.text=""; // The raw shot total gives way to the settled HP loss on arrival.
             charging=false;chargeOrb.color=Color.clear;impactAge=0;
             impactCenter=new Vector2(360,(support?!isEnemy:isEnemy)?387:882);
             impactBurst.rectTransform.anchoredPosition=impactCenter;
@@ -246,8 +265,7 @@ namespace Ohajiki
             {
                 allClearAge+=dt;
                 float p=Mathf.Clamp01(allClearAge/tuning.allClearBannerSeconds);
-                allClear.rectTransform.anchoredPosition=new Vector2(Mathf.Lerp(930,-210,p),100);
-                if(p>=1)allClear.gameObject.SetActive(false);
+                AnimateAllClear(p);
             }
             AnimateDamageCounter();
             float cp=Mathf.Clamp01(celebrateAge/MasterConstants.GetFloat("BattleFeedback.celebrationSeconds",.72f));celebration.alpha=1-cp;

@@ -30,6 +30,8 @@ namespace Ohajiki
         int enemySlot, heldSlot = -1;
         float phaseTime, heldTime;
         System.Random enemyRandom;
+        // Keep drawing across quest loads and retries, even if they happen in the same frame.
+        static readonly System.Random boardRandom = new System.Random(System.Guid.NewGuid().GetHashCode());
         SpiritDefinition actingSpirit;
         QuestDefinition quest;
         System.Func<bool,QuestReceipt> completeQuest;
@@ -68,20 +70,22 @@ namespace Ohajiki
             {
                 Simulation.CollectedCharge -= OnCollected;
                 Simulation.TrapTriggered -= OnTrapTriggered;
-                Simulation.SpecialTriggered -= OnSpecialTriggered;
+                Simulation.Warped -= View.ShowWarpArrival;
+                Simulation.WallHit -= View.ShowWallHit;
                 Simulation.AllCleared -= OnAllCleared;
             }
-            Simulation = new ShotSimulation(tuning); Simulation.CollectedCharge += OnCollected;
+            Simulation = new ShotSimulation(tuning, boardRandom); Simulation.CollectedCharge += OnCollected;
             Simulation.TrapTriggered += OnTrapTriggered;
-            Simulation.SpecialTriggered += OnSpecialTriggered;
+            Simulation.Warped += View.ShowWarpArrival;
+            Simulation.WallHit += View.ShowWallHit;
             Simulation.AllCleared += OnAllCleared;
             State = new BattleState(tuning,quest!=null&&quest.IsPractice); Deck = new SpiritDeck(tuning.seed); EnemyDeck = new SpiritDeck(tuning.seed+1);
             enemyRandom = new System.Random(tuning.seed+2);
             SelectedSlot = 0; shotGesture = ShotGesture.Idle; paused = showChain = enemyActing = rewardGranted = false;
-            EndHold(); View.HideAim(); View.Feedback.ResetFeedback(); LastAction=default; PrepareEnemyCard();
+            EndHold(); View.HideAim(); View.Feedback.ResetFeedback(); View.ResetHpShake(); LastAction=default; PrepareEnemyCard();
             actingSpirit = PlayerCard; Phase = BattlePhase.Ready; phaseTime = 0;
             View.AnimateAction(Phase,0,actingSpirit,Simulation.Position,false);
-            View.SetStatus("手札を長押しでスキル詳細"); Refresh();
+            View.ClearShotEffects();View.ClearWarpArrivals(); View.SetShotHint(); Refresh();
         }
         void PrepareEnemyCard()
         {
@@ -98,10 +102,11 @@ namespace Ohajiki
             if(View.OverlayVisible || paused || Phase != BattlePhase.Ready || View.DetailsVisible) return false;
             actingSpirit = PlayerCard;
             if(!Simulation.Launch(direction,actingSpirit,State.Player.SpeedMultiplier)) return false;
+
             State.BeginShot(false,actingSpirit);
             State.Player.Element = actingSpirit.element; enemyActing = false; showChain = true;
             View.Feedback.BeginShot(false,actingSpirit.element);
-            View.SetStatus("全接触数で通常攻撃 / 同属性数でスキル強化");
+            View.SetShotHint();
             Enter(BattlePhase.PlayerShot); return true;
         }
         public void TogglePause()
@@ -109,7 +114,7 @@ namespace Ohajiki
             if(View.OverlayVisible || Phase == BattlePhase.Finished) return;
             paused = !paused; shotGesture = ShotGesture.Idle; EndHold(); View.HideAim();
             View.Feedback.SetPaused(paused);
-            View.SetStatus(paused ? "一時停止中" : "再開しました"); Refresh();
+            Refresh();
         }
         void BeginHold(int slot)
         {
@@ -121,8 +126,11 @@ namespace Ohajiki
         { if(!focus) { shotGesture = ShotGesture.Idle; EndHold(); if(View != null) View.HideAim(); } }
         void Update()
         {
-            if(View == null || View.OverlayVisible || paused || Phase == BattlePhase.Finished) return;
+            if(View == null || paused) return;
             float dt = Mathf.Min(Time.deltaTime,.05f);
+            View.AdvanceShotEffects(dt);
+            View.AdvanceHpShake(dt);
+            if(View.OverlayVisible || Phase == BattlePhase.Finished) return;
             if(heldSlot >= 0)
             {
                 heldTime += dt;
@@ -133,6 +141,7 @@ namespace Ohajiki
             {
                 int resetsBefore=Simulation.ResetCount;
                 Simulation.Tick(dt);
+                View.SampleShotTrails(Simulation);
                 if(Simulation.ResetCount!=resetsBefore)Refresh();
                 View.UpdateSimulationVisuals(Simulation,actingSpirit);
                 if(State.Finished && !State.ShotInProgress)
@@ -145,7 +154,7 @@ namespace Ohajiki
                 {
                     // Freeze the accumulated readout now; HP waits for the flight to arrive.
                     View.Feedback.LockTotal(CurrentNormalDamage());
-                    Enter(BattlePhase.Charging); View.SetStatus("ゾーンエフェクト → 通常攻撃 → キャラスライド → スキル発動");
+                    Enter(BattlePhase.Charging);
                 }
                 return;
             }
@@ -156,17 +165,17 @@ namespace Ohajiki
             switch(Phase)
             {
                 case BattlePhase.Charging:
-                    Enter(BattlePhase.DamageFlight);View.SetStatus("ためた力を、相手へ！");break;
+                    Enter(BattlePhase.DamageFlight);break;
                 case BattlePhase.DamageFlight:
                     // One authoritative settlement on arrival, synchronized with the impact UI.
                     LastAction=State.ResolveNormal(enemyActing,actingSpirit,Simulation.Collected,Simulation.Matched,tuning,Simulation.DamageWeight);
-                    View.ShowNormalImpact(LastAction);View.SetStatus("接触でためたダメージを解放！");
+                    View.ShowNormalImpact(LastAction);
                     Enter(BattlePhase.NormalImpact);break;
                 case BattlePhase.NormalImpact:
                     Enter(BattlePhase.CutIn);break;
                 case BattlePhase.CutIn:
                     LastAction=State.ResolveSkill();
-                    View.ShowSkillImpact(LastAction,actingSpirit); View.SetStatus((enemyActing ? "敵：" : "味方：") + actingSpirit.skillName+" 発動");
+                    View.ShowSkillImpact(LastAction,actingSpirit);
                     Enter(BattlePhase.Impact); break;
                 case BattlePhase.Impact: CompleteAction(); break;
                 case BattlePhase.EnemyThinking: StartEnemyShot(); break;
@@ -183,6 +192,11 @@ namespace Ohajiki
         }
         void Enter(BattlePhase phase)
         {
+            if(phase==BattlePhase.PlayerShot || phase==BattlePhase.EnemyShot)
+            {
+                View.ClearShotTrails();
+                View.SampleShotTrails(Simulation);
+            }
             Phase = phase; phaseTime = 0;
             View.AnimateAction(phase,0,actingSpirit,Simulation.Position,enemyActing); Refresh();
         }
@@ -195,7 +209,7 @@ namespace Ohajiki
             if(!Simulation.Launch(new Vector2(Mathf.Cos(angle),-Mathf.Sin(angle))*300,actingSpirit,State.Enemy.SpeedMultiplier)) throw new System.InvalidOperationException("Enemy launch failed");
             State.BeginShot(true,actingSpirit);
             View.Feedback.BeginShot(true,actingSpirit.element);
-            showChain = true; View.SetStatus("敵がショット！相手も接触数と同属性で攻撃");
+            showChain = true;
             Enter(BattlePhase.EnemyShot);
         }
         void CompleteAction()
@@ -208,43 +222,45 @@ namespace Ohajiki
             {
                 State.ContinuePractice();enemyActing=showChain=false;actingSpirit=PlayerCard;
                 Simulation.Prepare(false,ShotSimulation.Width/2);
-                View.SetStatus("目標達成！練習を続けるか、リタイアでクリアできます。");Enter(BattlePhase.Ready);return;
+                View.SetShotHint("目標達成！ リタイアでクリア");Enter(BattlePhase.Ready);return;
             }
             showChain = false;
             if(!enemyActing)
             {
                 actingSpirit = EnemyCard; Simulation.Prepare(true,ShotSimulation.Width/2);
-                View.SetStatus("盤面補充 / 敵のターン"); Enter(BattlePhase.EnemyThinking);
+                Enter(BattlePhase.EnemyThinking);
             }
             else
             {
                 enemyActing = false; PrepareEnemyCard(); actingSpirit = PlayerCard;
                 Simulation.Prepare(false,ShotSimulation.Width/2);
-                View.SetStatus("盤面補充 / あなたのターン"); Enter(BattlePhase.Ready);
+                Enter(BattlePhase.Ready);
             }
         }
         void Finish()
         {
             if(rewardGranted)return;
-            int xp = State.Won || tuning.rewardOnDefeat ? tuning.rewardExperience : 0;
-            int coins = State.Won || tuning.rewardOnDefeat ? tuning.rewardCoins : 0;
+            QuestReceipt receipt;
             if(quest!=null)
+                receipt=completeQuest?.Invoke(State.Won) ?? new QuestReceipt{Won=State.Won};
+            else
             {
-                var receipt=completeQuest?.Invoke(State.Won);
-                rewardGranted=true;paused=false;shotGesture=ShotGesture.Idle;Simulation.CancelShot();
-                View.Feedback.SetPaused(false);Enter(BattlePhase.Finished);
-                View.ShowOverlay(State.Won?"QUEST CLEAR!":"もう一度、挑戦！",receipt?.Summary??"このクエストは終了しています。","もう一度挑戦");
-                return;
-            }
-            if(!rewardGranted)
-            {
-                rewardGranted = true;
+                bool award=State.Won || tuning.rewardOnDefeat;
+                int xp=award?tuning.rewardExperience:0;
+                int coins=award?tuning.rewardCoins:0;
                 Progress.Award(xp,coins,tuning);
                 ExperienceEarned?.Invoke(xp);
+                receipt=new QuestReceipt{Won=State.Won,Experience=xp};
+                if(coins>0)receipt.Rewards=new[]{StageReward.Item(ShopRewardKind.Medals,coins)};
             }
-            Enter(BattlePhase.Finished);
-            View.ShowOverlay(State.Won ? "VICTORY!" : "もう一度、挑戦！",
-                $"バトル終了\n\n報酬 EXP +{xp} / Coin +{coins}\nRank {Progress.Rank}  累計EXP {Progress.TotalExperience}\n参加スピリターにも経験値を獲得\n\n同属性でスキル、全接触で通常攻撃\n手札と反射角を変えて再挑戦！\n※報酬はこの端末に自動保存","もう一度バトル");
+            rewardGranted=true;paused=false;shotGesture=ShotGesture.Idle;Simulation.CancelShot();
+            View.Feedback.SetPaused(false);Enter(BattlePhase.Finished);
+            View.ShowResult(receipt,ContinueAfterResult);
+        }
+        void ContinueAfterResult()
+        {
+            if(embedded)HomeRequested?.Invoke();
+            else { View.HideOverlay();Restart(); }
         }
         public void Retire()
         {
@@ -264,6 +280,7 @@ namespace Ohajiki
             {
                 shotGesture = ShotGesture.Idle;
                 if (!onShotRail) return;
+
                 pointerDownWorld = point;
                 shotGesture = Vector2.Distance(point, Simulation.Position) <= tuning.shotRadius + tuning.touchPadding
                     ? ShotGesture.OnBall : ShotGesture.Positioning;
@@ -288,33 +305,30 @@ namespace Ohajiki
             bool fire = shotGesture == ShotGesture.Aiming;
             shotGesture = ShotGesture.Idle;
             View.HideAim();
-            if (fire && !Shoot(swipe)) View.SetStatus("ボールから打ちたい方向へ、少し長めにスワイプしてください");
+            if (fire && !Shoot(swipe)) View.SetShotHint("もう少し長くスワイプしてください");
         }
         int CurrentNormalDamage() => BattleRules.ContactDamage(
             actingSpirit.Attack * (enemyActing ? State.Enemy.AttackMultiplier : State.Player.AttackMultiplier),
             Simulation.DamageWeight,actingSpirit.element,
             enemyActing?State.Player.Element:State.Enemy.Element,tuning);
-        void OnSpecialTriggered(int index,SpecialCharge effect)
-        {
-            string[] names = { "", "攻撃力アップ", "速度アップ", "分裂", "縦ミサイル", "横ミサイル", "ワープ" };
-            View.SetStatus(names[(int)effect] + "！");
-        }
         void OnAllCleared()
         {
+            State.RecordAllClear();
             View.Feedback.ShowAllClear();
-            View.SetStatus("全消し！ ショットが続けば5秒後にチャージボールを再配置");
         }
         void OnTrapTriggered(bool enemyOwner,int rawDamage)
         {
             var target = enemyOwner ? State.Player : State.Enemy;
             int damage = target.ReceiveTrap(rawDamage);
+            View.ShakeHpBar(!enemyOwner, damage);
             State.RecordDefeat();
-            View.SetStatus($"罠が発動！ {(enemyOwner ? "味方" : "敵")}に {damage} ダメージ");
+
             if(State.Finished && !State.ShotInProgress) Simulation.CancelShot();
             Refresh();
         }
         void OnCollected(int index,bool same)
         {
+
             var charge=Simulation.Charges[index];
             int normalDamage=CurrentNormalDamage();
             View.Feedback.Contact(View.ProjectBoardPoint(charge.Position),charge.Element,same,Simulation.Collected,Simulation.Matched,normalDamage);
@@ -325,7 +339,8 @@ namespace Ohajiki
             {
                 Simulation.CollectedCharge -= OnCollected;
                 Simulation.TrapTriggered -= OnTrapTriggered;
-                Simulation.SpecialTriggered -= OnSpecialTriggered;
+                Simulation.Warped -= View.ShowWarpArrival;
+                Simulation.WallHit -= View.ShowWallHit;
                 Simulation.AllCleared -= OnAllCleared;
             } }
 

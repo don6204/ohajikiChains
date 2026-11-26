@@ -10,7 +10,7 @@ namespace Ohajiki.Tests
         [SetUp] public void Setup()
         {
             tuning=ScriptableObject.CreateInstance<BattleTuning>();
-            tuning.contactAttackFactor=.05f;tuning.deceleration=0;tuning.maximumShotSeconds=30;
+            tuning.contactAttackFactor=.05f;
             spirit=ScriptableObject.CreateInstance<SpiritDefinition>();
             spirit.element=Element.Fire;spirit.baseHp=1000;spirit.baseAttack=100;spirit.baseSpeed=600;
             spirit.skill=Skill.Attack;spirit.skillPower=new[]{71f};

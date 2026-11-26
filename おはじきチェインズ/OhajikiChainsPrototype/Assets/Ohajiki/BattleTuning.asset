@@ -101,6 +101,7 @@ MonoBehaviour:
   boardBottom: 0.22
   boardTop: 0.78
   allClearRefillDelay: 5
+  allClearAttackMultiplier: 1.15
   allClearBannerSeconds: 1.5
   elementWeights: {x: 1, y: 1, z: 1, w: 1}
   launchInset: 0.1
@@ -116,7 +117,7 @@ MonoBehaviour:
   contactEffectPoolSize: 16
   damageNumberPunch: 0
   damageCounterSpeed: 24
-  damageColorFullAt: 600
+  damageColorFullAt: 9000
   damageNumberTilt: -17
   damageSizeStep: 500
   damageSizeIncrement: 0.1

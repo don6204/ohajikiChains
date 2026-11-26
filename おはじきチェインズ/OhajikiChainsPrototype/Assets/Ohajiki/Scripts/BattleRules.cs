@@ -66,8 +66,15 @@ namespace Ohajiki
         public int GuardTurns { get; private set; }
         public float GuardValue { get; private set; }
         public bool PercentGuard { get; private set; }
-        public float AttackMultiplier => attackBoost * attackReduction;
+        public float AllClearAttackMultiplier { get; private set; } = 1;
+        float nextAllClearAttackMultiplier = 1;
+        internal void QueueAllClearBonus(float multiplier) => nextAllClearAttackMultiplier = multiplier;
+        public float AttackMultiplier => attackBoost * attackReduction * AllClearAttackMultiplier;
         public float SpeedMultiplier => speedBoost * speedReduction;
+        public float AttackBoost => attackBoost;
+        public float SpeedBoost => speedBoost;
+        public float AttackReduction => attackReduction;
+        public float SpeedReduction => speedReduction;
         public int AttackBoostTurns { get; private set; }
         public int SpeedBoostTurns { get; private set; }
         public int AttackReductionTurns { get; private set; }
@@ -88,6 +95,8 @@ namespace Ohajiki
         }
         internal void ConsumeStatusTurn()
         {
+            AllClearAttackMultiplier = nextAllClearAttackMultiplier;
+            nextAllClearAttackMultiplier = 1;
             if (AttackBoostTurns > 0 && --AttackBoostTurns == 0) attackBoost = 1;
             if (SpeedBoostTurns > 0 && --SpeedBoostTurns == 0) speedBoost = 1;
             if (AttackReductionTurns > 0 && --AttackReductionTurns == 0) attackReduction = 1;
@@ -115,6 +124,7 @@ namespace Ohajiki
         public bool enemy;
         public int contacts, matched, level, normalDamage, skillDamage, appliedDamage, healing;
         public int normalAfterGuard,skillAfterGuard,appliedNormalDamage,appliedSkillDamage;
+        public int normalGuardReduction,skillGuardReduction;
         public bool guarding;
         public string statusEffect;
         public string Summary => $"通常 {normalDamage} ＋ スキル {skillDamage} → {appliedDamage} ダメージ" + (healing > 0 ? $" / 回復 {healing}" : "");
@@ -138,6 +148,12 @@ namespace Ohajiki
         int contactRawDamage,contactAppliedDamage;
         SpiritDefinition activeShotSpirit;
         bool activeShotEnemy;
+        readonly float allClearAttackMultiplier;
+        public void RecordAllClear()
+        {
+            if (!ShotInProgress) return;
+            (activeShotEnemy ? Enemy : Player).QueueAllClearBonus(allClearAttackMultiplier);
+        }
         bool? recordedWin;
         public bool ShotInProgress=>activeShotSpirit!=null;
         bool IsActiveShot(bool enemy,SpiritDefinition spirit)=>ShotInProgress && activeShotEnemy==enemy && activeShotSpirit==spirit;
@@ -159,6 +175,7 @@ namespace Ohajiki
         public BattleState(BattleTuning tuning, bool practice=false)
         {
             Practice=practice;
+            allClearAttackMultiplier=tuning.allClearAttackMultiplier;
             Player = new Combatant(BattleRules.TotalHp(tuning.playerDeck), tuning.playerDeck[0].element);
             Enemy = new Combatant(BattleRules.TotalHp(tuning.enemyDeck), tuning.enemyDeck[0].element);
         }
@@ -216,6 +233,12 @@ namespace Ohajiki
             result.normalAfterGuard=target.MitigatedDamage(result.normalDamage);
             int combined=BattleRules.RoundDamage((double)result.normalDamage+result.skillDamage);
             result.skillAfterGuard=target.MitigatedDamage(combined)-result.normalAfterGuard;
+            if(target.GuardTurns>0)
+            {
+                // Measure guard before HP clamping, so overkill never counts as blocked damage.
+                result.normalGuardReduction=Math.Max(0,result.normalDamage-result.normalAfterGuard);
+                result.skillGuardReduction=Math.Max(0,combined-result.normalDamage-result.skillAfterGuard);
+            }
             int alreadyMitigated=target.MitigatedDamage(contactRawDamage);
             result.appliedNormalDamage=contactAppliedDamage+target.ApplyDamage(result.normalAfterGuard-alreadyMitigated);
             result.appliedDamage=result.appliedNormalDamage;

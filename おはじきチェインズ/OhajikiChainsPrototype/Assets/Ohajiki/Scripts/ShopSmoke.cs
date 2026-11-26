@@ -71,7 +71,8 @@ namespace Ohajiki
             session.Config.shop.eventActive=eventActive;app.Hub.Refresh();
             Product("power_0");yield return Capture("02-exchange-confirm");Click("いいえ");
             Require(session.Progress.Coins==coins && session.MaterialCount(0)==fire,"cancel exchange");
-            Product("power_0");Click("はい");Require(session.Progress.Coins==coins-500 && session.MaterialCount(0)==fire+1,"power exchange");Click("閉じる");
+            Product("power_0");Click("はい");Require(session.Progress.Coins==coins-500 && session.MaterialCount(0)==fire+1,"power exchange");
+            yield return Capture("02a-exchange-result");Click("閉じる");
             Click("宝石交換");Product("gem_from_stones");Click("はい");
             Require(session.Gems==gems+1 && session.ShiningStones==stones-5,"stone exchange");Click("閉じる");
             Click("購入");yield return Capture("03-recommended");
@@ -88,10 +89,25 @@ namespace Ohajiki
             Click("プレミアム");yield return Capture("08-premium-before");Click("プレミアムパスを購入");Click("はい");Click("閉じる");
             Require(session.Shop.PremiumActive && session.Gems==gems+40,"premium activation and daily bonus");
             Require(Button("購入済み")==null,"no duplicate premium");yield return Capture("09-premium-after");
+            Click("ホーム");Click("ミッション");Click("プレミアム");
+            var missionTab=Button("プレミアム");
+            Require(missionTab!=null && missionTab.GetComponent<SpiritMenuPlate>().face==SpiritMenuPlate.Face.Amber &&
+                missionTab.transform.Find("PassLock")==null,"monthly pass unlocks premium missions");
+            yield return Capture("09a-premium-missions");
+            var activePass=session.Shop.CaptureSave();
+            var expiredPass=session.Shop.CaptureSave();
+            expiredPass.premiumMonthTicks=session.Shop.Today.AddMonths(-1).Ticks;
+            session.Shop.RestoreSave(expiredPass);
+            yield return new WaitForSecondsRealtime(1.2f);
+            Require(Button("プレミアム")==null && Button("通常").GetComponent<SpiritMenuPlate>().face==SpiritMenuPlate.Face.Amber,
+                "expired pass relocks an open premium mission tab and selects normal");
+            session.Shop.RestoreSave(activePass);
             Click("ガチャ");yield return null;
             var banner=app.Hub.GetComponentsInChildren<UnityEngine.UI.Button>().First(b=>b.GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="有償ガチャ（試作）"));
             banner.onClick.Invoke();Click("排出率・排出内容");yield return Capture("10-paid-rates");Click("閉じる");
-            app.Hub.RequestGacha(1);Click("決定");Require(session.Gems==gems+39,"shared gems and first discount");
+            int paid=session.PaidGems,free=session.FreeGems,price=session.GachaCost(3,1);
+            app.Hub.RequestGacha(1);Click("はい");
+            Require(session.PaidGems==paid-price && session.FreeGems==free,"paid banner charges only paid gems");
             app.Hub.GachaMovie.Skip();yield return new WaitForSeconds(.6f);app.Hub.GachaMovie.Next();yield return null;
             Click("ホーム");yield return Capture("11-home");
             RestoreCalendarFixture();

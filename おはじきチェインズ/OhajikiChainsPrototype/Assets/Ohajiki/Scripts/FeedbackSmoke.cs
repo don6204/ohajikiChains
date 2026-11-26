@@ -44,11 +44,18 @@ namespace Ohajiki
                 var result=new ActionResult{enemy=enemyAttack,appliedNormalDamage=10};
                 battle.View.ShowNormalImpact(result);
                 battle.View.AnimateAction(BattlePhase.NormalImpact,0,battle.PlayerCard,Vector2.zero,enemyAttack);
-                Check((enemyAttack?player:enemy).anchoredPosition!=(enemyAttack?playerHome:enemyHome),"struck HP bar shakes on arrival");
+                var struck=enemyAttack?player:enemy;
+                var home=enemyAttack?playerHome:enemyHome;
+                Check(struck.anchoredPosition.x==home.x && struck.anchoredPosition.y>home.y,"struck bar moves straight up on arrival");
                 Check((enemyAttack?enemy:player).anchoredPosition==(enemyAttack?enemyHome:playerHome),"other HP bar remains still");
                 Check(playerFill.anchoredPosition==player.anchoredPosition && enemyFill.anchoredPosition==enemy.anchoredPosition,"HP fills and tracks move together");
                 Check(battle.View.ScreenPosition==Vector2.zero && battle.View.Board.anchoredPosition==boardHome && enemyPanel.anchoredPosition==panelHome,"only HP bars move, not screen, board or enemy panel");
-                battle.View.AnimateAction(BattlePhase.NormalImpact,1,battle.PlayerCard,Vector2.zero,enemyAttack);
+                battle.View.AdvanceHpShake(1f/24);
+                Check(struck.anchoredPosition.x==home.x && struck.anchoredPosition.y<home.y,"struck bar crosses below its resting position");
+                result.appliedSkillDamage=10;
+                battle.View.ShowSkillImpact(result,battle.PlayerCard);
+                Check(struck.anchoredPosition.y>home.y,"a second hit restarts the vertical shake");
+                battle.View.AdvanceHpShake(.5f);
                 Check(player.anchoredPosition==playerHome && enemy.anchoredPosition==enemyHome,"HP bars return exactly to their starting positions");
                 result.appliedNormalDamage=0;battle.View.ShowNormalImpact(result);
                 battle.View.AnimateAction(BattlePhase.NormalImpact,0,battle.PlayerCard,Vector2.zero,enemyAttack);
@@ -58,15 +65,57 @@ namespace Ohajiki
                 Check(player.anchoredPosition==playerHome && enemy.anchoredPosition==enemyHome,"support or zero skill damage does not shake HP bars");
             }
             battle.View.AnimateAction(BattlePhase.Ready,0,battle.PlayerCard,Vector2.zero,false);
+            var sim=battle.Simulation;
+            var trapper=Instantiate(battle.PlayerCard);
+            trapper.actionSkill=ActionSkill.Trap;
+            trapper.trapTargetElement=battle.EnemyCard.element;
+            trapper.trapDamage=10;
+            foreach(var cell in sim.Charges)cell.Active=false;
+            Check(sim.Launch(Vector2.up*200,trapper),"trap fixture launches");
+            for(int i=0;i<3000 && sim.Moving;i++)sim.Tick(.02f);
+            Check(sim.Traps.Count==1,"trap placed at shot end");
+            sim.Prepare(true,312);
+            sim.Traps[0].Position=sim.Position;
+            int before=battle.State.Enemy.Hp;
+            Check(sim.Launch(Vector2.down*200,battle.EnemyCard),"opposing ball launches onto trap");
+            sim.Tick(.001f);
+            Check(battle.State.Enemy.Hp<before && enemy.anchoredPosition.y>enemyHome.y &&
+                enemy.anchoredPosition.x==enemyHome.x && player.anchoredPosition==playerHome,"trap HP loss shakes only the target vertically");
+            Destroy(trapper);
+            battle.Restart();
+            Check(enemy.anchoredPosition==enemyHome,"retry clears a trap shake");
         }
-        void CheckImpactReadout(int damage)
+        void CheckImpactReadout(int damage,int guarded=0)
         {
             var panel=battle.View.transform.Find("Screen/Impact readout");
             Check(panel!=null && panel.gameObject.activeInHierarchy,"impact readout is visible");
             var texts=panel.GetComponentsInChildren<TMP_Text>();
-            Check(texts.Any(text=>text.text=="DAMAGE") &&
-                texts.Any(text=>text.text==damage.ToString("N0") && text.color==battle.View.Feedback.DamageColor(damage)),
-                "impact readout shows and colors the applied damage");
+            var digits=texts.SingleOrDefault(text=>text.text==damage.ToString("N0"));
+            Check(texts.Any(text=>text.text=="DAMAGE") && digits!=null,"impact readout shows the applied damage");
+            CheckDamageTint(digits,damage);
+            var guardCaption=texts.SingleOrDefault(text=>text.text.Contains("ガード"));
+            Check(guarded>0 ? guardCaption!=null && guardCaption.text.Contains(guarded.ToString("N0")) : guardCaption==null,
+                "impact identifies only damage prevented by guard");
+        }
+        void CheckDamageTint(TMP_Text digits,int damage)
+        {
+            digits.ForceMeshUpdate();
+            var info=digits.textInfo;
+            var colors=new List<Color32>();
+            for(int i=0;i<info.characterCount;i++)
+            {
+                var glyph=info.characterInfo[i];
+                if(!glyph.isVisible)continue;
+                var meshColors=info.meshInfo[glyph.materialReferenceIndex].colors32;
+                for(int corner=0;corner<4;corner++)colors.Add(meshColors[glyph.vertexIndex+corner]);
+            }
+            Check(colors.Count>0 && colors.All(c=>c.a>0),"damage digits have visible vertices");
+            Color32 expected=DamageTextTint.ForDamage(damage,battle.View.Feedback.DamageColorStep);
+            float stroke=digits.fontMaterial.GetFloat(ShaderUtilities.ID_FaceDilate);
+            Check(Mathf.Approximately(stroke,.4f*Mathf.InverseLerp(9000,12000,damage)),
+                "damage stroke follows the dark-red transition for "+damage);
+            Check(colors.All(c=>c.r==expected.r && c.g==expected.g && c.b==expected.b),
+                "all visible digits use the expected single damage color for "+damage);
         }
         void CheckDamageLayout(RectTransform bank)
         {
@@ -130,6 +179,38 @@ namespace Ohajiki
                     "enemy text fits one line: "+text.text);
             }
         }
+
+        void CheckStatusChip(string name,params string[] expected)
+        {
+            var chip=battle.View.GetComponentsInChildren<RectTransform>(true).Single(rect=>rect.name==name);
+            if(expected.Length==0)
+            {
+                Check(!chip.gameObject.activeInHierarchy,"expired effect is hidden: "+name);
+                return;
+            }
+            var label=chip.GetComponentInChildren<TMP_Text>();
+            Check(label!=null && label.isActiveAndEnabled,"active effect is visible: "+name);
+            label.ForceMeshUpdate();
+            var visible=string.Concat(label.text.Where(c=>!char.IsWhiteSpace(c)));
+            Check(expected.All(token=>visible.Contains(token)) && !label.isTextOverflowing,"readable effect and remaining actions: "+name+" / "+visible);
+            var corners=new Vector3[4];
+            chip.GetWorldCorners(corners);
+            Check(corners.All(point=>point.x>=-.5f && point.x<=Screen.width+.5f && point.y>=-.5f && point.y<=Screen.height+.5f),
+                "status chip fits the battle screen: "+name);
+        }
+
+        void CheckStatusLayout()
+        {
+            Canvas.ForceUpdateCanvases();
+            CheckStatusChip("PlayerGuardEffect","固定","75","残2回");
+            CheckStatusChip("EnemyGuardEffect","割合","50%","残3回");
+            CheckStatusChip("PlayerAttackBoostEffect","攻撃","+25%","残2回");
+            CheckStatusChip("PlayerSpeedBoostEffect","速度","+30%","残3回");
+            CheckStatusChip("EnemyAttackBoostEffect","攻撃","+50%","残3回");
+            CheckStatusChip("EnemySpeedBoostEffect","速度","+25%","残2回");
+            CheckStatusChip("PlayerSpeedReductionEffect","速度","-20%","残1回");
+            CheckStatusChip("EnemyAttackReductionEffect","攻撃","-10%","残1回");
+        }
         IEnumerator CheckDeferredDefeat(bool enemy)
         {
             battle.View.HideOverlay();battle.Restart();
@@ -144,13 +225,13 @@ namespace Ohajiki
             Check(battle.Shoot(Vector2.up*200),"deferred defeat fixture launch");
             if(enemy)
             {
-                float waitEnemy=Time.realtimeSinceStartup+12;
-                while(battle.Phase!=BattlePhase.EnemyShot && Time.realtimeSinceStartup<waitEnemy)yield return null;
+                float waitEnemy=Time.time+12;
+                while(battle.Phase!=BattlePhase.EnemyShot && Time.time<waitEnemy)yield return null;
                 Check(battle.Phase==BattlePhase.EnemyShot,"enemy turn fixture started");
                 PlaceContact(0,battle.Simulation.Velocity.normalized);
             }
-            float hitDeadline=Time.realtimeSinceStartup+2;
-            while(battle.Simulation.Collected==0 && Time.realtimeSinceStartup<hitDeadline)yield return null;
+            float hitDeadline=Time.time+2;
+            while(battle.Simulation.Collected==0 && Time.time<hitDeadline)yield return null;
             var shotPhase=enemy?BattlePhase.EnemyShot:BattlePhase.PlayerShot;
             Check(battle.Simulation.Collected>0 && target.Hp==1 && battle.Phase==shotPhase && battle.Simulation.Moving,"lethal accumulated damage leaves HP unchanged during the shot");
             Check(!battle.View.OverlayVisible && battle.State.ShotInProgress && !battle.State.Finished,"no result before damage arrival");
@@ -163,8 +244,8 @@ namespace Ohajiki
             Check(battle.Phase==shotPhase && battle.Simulation.Position==frozen && target.Hp==1 && !battle.View.OverlayVisible,"pause does not apply accumulated damage");
             battle.TogglePause();
             var actual=new List<BattlePhase>();var previous=shotPhase;
-            float deadline=Time.realtimeSinceStartup+12;
-            while(battle.Phase!=BattlePhase.Finished && Time.realtimeSinceStartup<deadline)
+            float deadline=Time.time+12;
+            while(battle.Phase!=BattlePhase.Finished && Time.time<deadline)
             {
                 Check(!battle.View.OverlayVisible && battle.Progress.Coins==coinsBefore,"no scene/result or reward before turn completion");
                 Check(battle.Phase!=BattlePhase.Ready && battle.Phase!=BattlePhase.EnemyThinking,"no following side starts after defeat");
@@ -176,7 +257,11 @@ namespace Ohajiki
                 {
                     previous=battle.Phase;actual.Add(previous);
                     if(previous==BattlePhase.DamageFlight)Capture(name+"-before-arrival");
-                    if(previous==BattlePhase.NormalImpact)Capture(name+"-settled-impact");
+                    if(previous==BattlePhase.NormalImpact)
+                    {
+                        CheckImpactReadout(1);
+                        Capture(name+"-settled-impact");
+                    }
                     if(previous==BattlePhase.CutIn)Capture(name+"-cutin");
                     if(previous==BattlePhase.Impact)Capture(name+"-skill");
                 }
@@ -200,6 +285,39 @@ namespace Ohajiki
             charge.Active=true;charge.Special=SpecialCharge.None;
             charge.Position=battle.Simulation.Position+direction*5;
         }
+        IEnumerator CheckFullyGuardedNormalHit()
+        {
+            battle.Restart();
+            var actor=battle.PlayerCard;
+            actor.skill=Skill.Attack;actor.skillPower=new[]{120f};actor.actionSkill=ActionSkill.None;
+            foreach(var charge in battle.Simulation.Charges)charge.Active=false;
+            PlaceContact(0,Vector2.up);
+            var target=battle.State.Enemy;
+            int hpBefore=target.Hp;
+            int raw=BattleRules.ContactDamage(actor.Attack,1,actor.element,target.Element,tuning);
+            const int skillReduction=20;
+            target.SetGuard(raw+skillReduction,1,false);
+            Check(battle.Shoot(Vector2.up*200),"fully guarded fixture launches");
+            float deadline=Time.time+15;
+            while(battle.Phase!=BattlePhase.NormalImpact && Time.time<deadline)
+            {
+                Check(target.Hp==hpBefore,"full block is not applied early");
+                if(battle.Phase==BattlePhase.DamageFlight)
+                    Check(battle.View.Feedback.DisplayedDamage==raw,"full block still sends the unreduced number");
+                yield return null;
+            }
+            Check(battle.Phase==BattlePhase.NormalImpact && battle.LastAction.normalDamage==raw &&
+                target.Hp==hpBefore && target.GuardTurns==1,"the complete normal hit is absorbed");
+            CheckImpactReadout(0,raw);
+            Capture("11-guard-full-block");
+            while(battle.Phase!=BattlePhase.Impact && Time.time<deadline)yield return null;
+            var action=battle.LastAction;
+            Check(battle.Phase==BattlePhase.Impact && action.skillDamage>skillReduction &&
+                hpBefore-target.Hp==action.skillDamage-skillReduction,"skill uses the rest of the fixed guard once");
+            CheckImpactReadout(hpBefore-target.Hp,skillReduction);
+            Check(target.GuardTurns==0,"fixed guard expires after the whole opposing action");
+            CheckStatusChip("EnemyGuardEffect");
+        }
         IEnumerator CheckLethalSkill()
         {
             battle.Restart();battle.PlayerCard.actionSkill=ActionSkill.None;
@@ -207,22 +325,27 @@ namespace Ohajiki
             foreach(var c in battle.Simulation.Charges)c.Active=false;
             battle.State.Enemy.Receive(battle.State.Enemy.MaxHp-1);
             Check(battle.Shoot(Vector2.up*200),"lethal skill fixture launch");
-            float deadline=Time.realtimeSinceStartup+12;
-            while(battle.State.Enemy.Hp>0 && Time.realtimeSinceStartup<deadline)yield return null;
+            float deadline=Time.time+12;
+            while(battle.State.Enemy.Hp>0 && Time.time<deadline)yield return null;
             Check(battle.State.Enemy.Hp==0 && battle.Phase==BattlePhase.Impact && !battle.View.OverlayVisible,"lethal skill starts its presentation before the result");
             yield return new WaitForSeconds(tuning.impactSeconds*.4f);
             Check(battle.Phase==BattlePhase.Impact && !battle.View.OverlayVisible,"skill presentation is not cut short");
-            while(battle.Phase!=BattlePhase.Finished && Time.realtimeSinceStartup<deadline)yield return null;
+            while(battle.Phase!=BattlePhase.Finished && Time.time<deadline)yield return null;
             Check(battle.Phase==BattlePhase.Finished && battle.State.Won,"lethal skill finishes at turn end");
             battle.View.HideOverlay();battle.Restart();
         }
         IEnumerator Run()
         {
+            // Match the battle's 50 ms frame limit for phase deadlines and animation waits.
+            // The smoke runner enforces a separate wall-clock timeout for a hung player.
+            Time.maximumDeltaTime=Mathf.Min(Time.maximumDeltaTime,.05f);
+            bool recordFrames=Environment.GetCommandLineArgs().Contains("--feedback-frames");
             yield return new WaitForSeconds(.8f);
             Screen.SetResolution(480,800,FullScreenMode.Windowed);yield return new WaitForSeconds(.3f);
             Screen.SetResolution(540,960,FullScreenMode.Windowed);yield return new WaitForSeconds(.3f);
             output=Path.GetFullPath(Path.Combine(Application.dataPath,"..","Smoke","Feedback"));
-            Directory.CreateDirectory(output);Directory.CreateDirectory(Path.Combine(output,"Frames"));
+            Directory.CreateDirectory(output);
+            if(recordFrames)Directory.CreateDirectory(Path.Combine(output,"Frames"));
             PrepareDurableCombatants();
             battle.View.HideOverlay();battle.Restart();
             // Isolate presentation so numeric feedback can be inspected at controlled values.
@@ -234,7 +357,7 @@ namespace Ohajiki
             Color yellow=feedback.DamageNumberColor,background=feedback.DamageCounterColor;
             var bankPosition=feedback.BankPosition;var bankRotation=feedback.BankRotation;
             var numberPosition=feedback.DamageNumberPosition;var restingScale=feedback.BankScale;
-            Check(yellow.r>.7f && yellow.g>.7f && yellow.b<.2f,"damage digits are yellow");
+            Check(yellow.r>.7f && yellow.g>.7f && yellow.b>.5f,"damage digits start pale yellow");
             var bank=feedback.transform.Find("Damage counter");
             Check(bank!=null && bank.GetComponentsInChildren<TMP_Text>().Length==1,"counter contains damage number");
             Check(feedback.DisplayedDamage==0,"zero damage before first contact");
@@ -281,27 +404,38 @@ namespace Ohajiki
             Check(feedback.DisplayedDamage==1234567 && bank.GetComponentInChildren<TMP_Text>().text==1234567.ToString("N0"),"locking shows the exact final damage");
             feedback.BeginShot(false,Element.Fire);
             feedback.SetDamageCounterVisible(true);
-            feedback.Contact(Vector2.zero,Element.Fire,false,1,0,feedback.DamageColorFullAt/2);
-            Color halfway=feedback.DamageNumberColor;
-            yield return new WaitForSeconds(.25f);Capture("00-damage-half-orange");yield return null;
-            feedback.Contact(Vector2.zero,Element.Fire,false,2,0,feedback.DamageColorFullAt);
-            Color red=feedback.DamageNumberColor;
-            Check(feedback.DamageCounterVisible,"color endpoint fixture is visible");
-            Check(halfway.g<yellow.g && halfway.g>red.g && red.g<.15f,"yellow to orange to red follows damage");
-            yield return new WaitForSeconds(.25f);Capture("00-damage-full-red");yield return null;
+            Check(feedback.DamageColorStep==3000,"release damage colors are spaced 3000 apart");
+            Color[] anchors={new Color32(255,247,166,255),new Color32(255,224,20,255),
+                new Color32(255,125,10,255),new Color32(255,32,19,255),new Color32(163,16,35,255)};
+            for(int tier=0;tier<anchors.Length;tier++)
+            {
+                int damage=tier*3000;
+                feedback.Contact(Vector2.zero,Element.Fire,false,tier+1,0,damage);
+                Check(feedback.DamageNumberColor==anchors[tier] && feedback.DamageCounterColor==background,"damage color at "+damage);
+                CheckDamageTint(bank.GetComponentInChildren<TMP_Text>(),damage);
+                yield return new WaitForSeconds(.25f);Capture("00-damage-color-"+damage);yield return null;
+                if(tier+1<anchors.Length)
+                {
+                    feedback.LockTotal(damage+1500);
+                    if(tier==3)
+                    {
+                        CheckDamageTint(bank.GetComponentInChildren<TMP_Text>(),10500);
+                        yield return new WaitForSeconds(.25f);Capture("00-damage-color-10500");yield return null;
+                    }
+                    Check(feedback.DamageNumberColor==Color.Lerp(anchors[tier],anchors[tier+1],.5f),"smooth midpoint at "+(damage+1500));
+                }
+            }
+            feedback.LockTotal(int.MaxValue);
+            Check(feedback.DamageNumberColor==anchors[4],"high damage caps at dark red");
             var flying=feedback.transform.Find("Flying damage number").GetComponent<TMP_Text>();
-            foreach(int amount in new[]{0,feedback.DamageColorFullAt/2,5064})
+            foreach(int amount in new[]{2999,3000,3001,5999,6000,6001,8999,9000,9001,11999,12000,12001,int.MaxValue,0,5064})
             {
                 feedback.BeginShot(true,Element.Water);
                 feedback.LockTotal(amount);
                 feedback.AnimateDamageFlight(.75f,true);
-                flying.ForceMeshUpdate();
-                Check(flying.gameObject.activeInHierarchy && flying.text==amount.ToString("N0") &&
-                    flying.color==feedback.DamageNumberColor && flying.color!=Color.white,
-                    "the flying digits keep the locked damage color for "+amount);
-                var glyph=flying.textInfo.characterInfo[0];
-                Color32 tint=flying.textInfo.meshInfo[glyph.materialReferenceIndex].colors32[glyph.vertexIndex];
-                Check(tint.r>tint.b && tint.a>0, "the visible flying digit mesh is tinted");
+                Check(flying.gameObject.activeInHierarchy && flying.text==amount.ToString("N0"),
+                    "the flying digits show the locked damage for "+amount);
+                CheckDamageTint(flying,amount);
             }
             yield return new WaitForSeconds(.8f);Capture("00-flight-5064");yield return null;
             feedback.BeginShot(true,Element.Water);
@@ -325,6 +459,14 @@ namespace Ohajiki
                 target.Position=source.Position;target.Special=source.Special;
             }
             feedback.BeginShot(false,battle.PlayerCard.element);
+            battle.State.Player.SetGuard(75,2,false);
+            battle.State.Player.SetAttackBoost(1.25f,2);
+            battle.State.Player.SetSpeedBoost(1.3f,3);
+            battle.State.Player.SetSpeedReduction(.8f,1);
+            battle.State.Enemy.SetGuard(.5f,3,true);
+            battle.State.Enemy.SetAttackBoost(1.5f,3);
+            battle.State.Enemy.SetSpeedBoost(1.25f,2);
+            battle.State.Enemy.SetAttackReduction(.9f,1);
             battle.View.Refresh(fixture,battle.Deck,battle.State,tuning,battle.SelectedSlot,true,
                 battle.PlayerCard,battle.EnemyCard,BattlePhase.PlayerShot,false,battle.Progress);
             feedback.Contact(fixture.Charges[0].Position,battle.PlayerCard.element,true,32,1,1000);
@@ -338,38 +480,47 @@ namespace Ohajiki
             CheckLevelTextLayout(levelTexts);
             feedback.Contact(fixture.Charges[0].Position,battle.PlayerCard.element,true,33,1,2500);
             yield return new WaitForSeconds(.25f);CheckDamageLayout((RectTransform)bank);
+            CheckStatusLayout();
             Capture("00d-reference-2500-damage-lv2");yield return null;
             Screen.SetResolution(480,800,FullScreenMode.Windowed);
             yield return new WaitForSeconds(.3f);
             CheckLevelTextLayout(levelTexts);
             CheckDamageLayout((RectTransform)bank);
+            CheckStatusLayout();
             Capture("00e-reference-480x800");yield return null;
             Screen.SetResolution(720,900,FullScreenMode.Windowed);
             yield return new WaitForSeconds(.3f);
             CheckLevelTextLayout(levelTexts);
             CheckDamageLayout((RectTransform)bank);
+            CheckStatusLayout();
             Capture("00f-reference-720x900");yield return null;
             Screen.SetResolution(540,960,FullScreenMode.Windowed);
             yield return new WaitForSeconds(.3f);
             battle.enabled=true;battle.Restart();
+            CheckStatusChip("PlayerGuardEffect");
+            CheckStatusChip("EnemyGuardEffect");
+            CheckStatusChip("PlayerAttackBoostEffect");
+            CheckStatusChip("EnemySpeedBoostEffect");
             Check(!battle.View.Feedback.DamageCounterVisible,"damage bank hidden before shot");
-            Check(FindObjectsByType<AudioSource>(FindObjectsSortMode.None).Length==0,"no SE sources");
+            Check(FindObjectsByType<AudioSource>(FindObjectsSortMode.None).Length==0,"silent battle");
             // Session loadouts are cloned. This fixture does not edit the user's spirit assets.
             battle.PlayerCard.skill=Skill.Attack;battle.PlayerCard.skillPower=new[]{70f};
+            battle.State.Enemy.SetGuard(.25f,2,true);
+            battle.State.Player.SetGuard(5,2,false);
             int enemyHp=battle.State.Enemy.Hp,playerHp=battle.State.Player.Hp;
             var playerHpBar=(RectTransform)battle.View.transform.Find("Screen/PlayerBar");
             var enemyHpBar=(RectTransform)battle.View.transform.Find("Screen/Enemy/EnemyBar");
             // Use the actual resting layout; RectTransform can round authored coordinates.
             var playerHpBarHome=playerHpBar.anchoredPosition;var enemyHpBarHome=enemyHpBar.anchoredPosition;
             Debug.Log($"HP BAR BASELINES player=({playerHpBarHome.x:R},{playerHpBarHome.y:R}) enemy=({enemyHpBarHome.x:R},{enemyHpBarHome.y:R})");
-            Debug.Log("FEEDBACK BUILD: flight-arrival HP settlement, target HP bar shake only, damage UI 500 damage/+10% max1.5, linear contact growth="+tuning.contactAttackFactor+", damageRedAt="+feedback.DamageColorFullAt);
+            Debug.Log("FEEDBACK BUILD: flight-arrival HP settlement, target HP bar shake only, damage UI 500 damage/+10% max1.5, linear contact growth="+tuning.contactAttackFactor+", damageColorStep="+feedback.DamageColorStep);
             Capture("01-ready");yield return null;
             Check(battle.Shoot(new Vector2(100,450)),"launch");
             Check(battle.View.Feedback.DamageCounterVisible,"damage bank appears on shot");
             bool pausedOnce=false,pausedImpact=false,sawEffects=false;int shakenSides=0;
-            int frame=0,contacts=0;float nextCapture=0,cutInAt=-1,flightAt=-1,deadline=Time.realtimeSinceStartup+40;
+            int frame=0,contacts=0;float nextCapture=0,cutInAt=-1,flightAt=-1,deadline=Time.time+40;
             BattlePhase prior=battle.Phase;
-            while(Time.realtimeSinceStartup<deadline)
+            while(Time.time<deadline)
             {
                 Check(battle.View.ScreenPosition==Vector2.zero,"screen remains stationary during shots and both damage stages");
                 CheckHpBars();
@@ -380,6 +531,17 @@ namespace Ohajiki
                     var target=enemy?battle.State.Player:battle.State.Enemy;
                     Check(target.Hp==(enemy?playerHp:enemyHp),"HP stays unchanged through shot, zone and damage flight");
                     Check(!battle.State.ActionPending && battle.State.ShotInProgress,"normal settlement waits for arrival");
+                    Check(!battle.View.transform.Find("Screen/Impact readout").gameObject.activeInHierarchy,
+                        "the post-guard result is hidden until HP settlement");
+                    if(phase==BattlePhase.DamageFlight)
+                    {
+                        var actor=enemy?battle.EnemyCard:battle.PlayerCard;
+                        var source=enemy?battle.State.Enemy:battle.State.Player;
+                        int raw=BattleRules.ContactDamage(actor.Attack*source.AttackMultiplier,battle.Simulation.DamageWeight,actor.element,target.Element,tuning);
+                        Check(raw>target.MitigatedDamage(raw) && feedback.DisplayedDamage==raw &&
+                            flying.gameObject.activeInHierarchy && flying.text==raw.ToString("N0"),
+                            "guard leaves the visible total and the flying damage number at full strength");
+                    }
                 }
                 if(phase==BattlePhase.DamageFlight || phase==BattlePhase.NormalImpact || phase==BattlePhase.CutIn)
                 {
@@ -396,7 +558,7 @@ namespace Ohajiki
                     Check(battle.View.Feedback.DamageVisualsVisible,"damage flight is visible");
                 if(phase==BattlePhase.NormalImpact)
                 {
-                    CheckImpactReadout(battle.LastAction.appliedNormalDamage);
+                    CheckImpactReadout(battle.LastAction.appliedNormalDamage,battle.LastAction.normalDamage-battle.LastAction.normalAfterGuard);
                     bool enemy=battle.Simulation.EnemySide;
                     var bar=(RectTransform)battle.View.transform.Find(enemy?"Screen/PlayerBar":"Screen/Enemy/EnemyBar");
                     var home=enemy?playerHpBarHome:enemyHpBarHome;
@@ -420,7 +582,7 @@ namespace Ohajiki
                     Check(!feedback.DamageCounterVisible,"skill readout stays clear of the accumulated damage counter");
                     var spirit=battle.Simulation.EnemySide?battle.EnemyCard:battle.PlayerCard;
                     if(spirit.skill==Skill.Attack || spirit.skill==Skill.PercentAttack)
-                        CheckImpactReadout(battle.LastAction.appliedSkillDamage);
+                        CheckImpactReadout(battle.LastAction.appliedSkillDamage,battle.LastAction.skillDamage-battle.LastAction.skillAfterGuard);
                 }
                 if(battle.Simulation.Collected>contacts && phase==BattlePhase.PlayerShot)
                 {
@@ -461,19 +623,19 @@ namespace Ohajiki
                     }
                     if(!battle.Simulation.EnemySide)
                     {
-                        if(phase==BattlePhase.DamageFlight)flightAt=Time.realtimeSinceStartup;
+                        if(phase==BattlePhase.DamageFlight)flightAt=Time.time;
                         if(phase==BattlePhase.Charging){Capture("03-total");captured=true;}
                         if(phase==BattlePhase.NormalImpact){Capture("04-normal");captured=true;}
-                        if(phase==BattlePhase.CutIn)cutInAt=Time.realtimeSinceStartup;
+                        if(phase==BattlePhase.CutIn)cutInAt=Time.time;
                         if(phase==BattlePhase.Impact){Capture("06-skill");captured=true;}
                     }
                 }
-                if(phase==BattlePhase.CutIn && cutInAt>=0 && Time.realtimeSinceStartup-cutInAt>tuning.cutInSeconds*.6f)
+                if(phase==BattlePhase.CutIn && cutInAt>=0 && Time.time-cutInAt>tuning.cutInSeconds*.6f)
                 {Capture("05-cutin");captured=true;cutInAt=-1;}
-                if(phase==BattlePhase.DamageFlight && flightAt>=0 && Time.realtimeSinceStartup-flightAt>tuning.damageFlightSeconds*.5f)
+                if(phase==BattlePhase.DamageFlight && flightAt>=0 && Time.time-flightAt>tuning.damageFlightSeconds*.5f)
                 {Capture("03b-damage-flight");captured=true;flightAt=-1;}
-                if(!captured && !battle.Simulation.EnemySide && Time.realtimeSinceStartup>=nextCapture && phase!=BattlePhase.Ready)
-                {nextCapture=Time.realtimeSinceStartup+.05f;Capture("Frames/"+(frame++).ToString("D3"));}
+                if(recordFrames && !captured && !battle.Simulation.EnemySide && Time.time>=nextCapture && phase!=BattlePhase.Ready)
+                {nextCapture=Time.time+.05f;Capture("Frames/"+(frame++).ToString("D3"));}
                 if(phase==BattlePhase.Ready && battle.State.Turn==2)break;
                 yield return null;
             }
@@ -489,12 +651,14 @@ namespace Ohajiki
             battle.Restart();Check(battle.View.Feedback.DamageTarget==0 && battle.View.Feedback.ActiveBursts==0 && !battle.State.ActionPending,"restart cleanup");
             Check(!battle.View.Feedback.DamageCounterVisible,"retry hides damage bank");
             {
-                float oldLimit=tuning.maximumShotSeconds,oldDeceleration=tuning.deceleration;
-                tuning.maximumShotSeconds=1.5f;tuning.deceleration=1;
+                float oldDeceleration=tuning.deceleration;
+                float fastest=tuning.playerDeck.Concat(tuning.enemyDeck).Max(card=>card.Speed);
+                tuning.deceleration=fastest/1.5f;
+                yield return CheckFullyGuardedNormalHit();
                 yield return CheckDeferredDefeat(false);
                 yield return CheckDeferredDefeat(true);
                 yield return CheckLethalSkill();
-                tuning.maximumShotSeconds=oldLimit;tuning.deceleration=oldDeceleration;
+                tuning.deceleration=oldDeceleration;
             }
             // Check effect objects/audio are released when the player exits during a shot.
             battle.Shoot(new Vector2(100,450));yield return new WaitForSeconds(.5f);

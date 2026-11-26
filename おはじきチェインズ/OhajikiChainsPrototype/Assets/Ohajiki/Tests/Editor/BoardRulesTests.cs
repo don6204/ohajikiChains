@@ -11,7 +11,7 @@ namespace Ohajiki.Tests
         [SetUp] public void Setup()
         {
             tuning=Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<BattleTuning>("Assets/Ohajiki/BattleTuning.asset"));
-            tuning.deceleration=1;tuning.maximumShotSeconds=30;tuning.stopSpeed=1;
+            tuning.deceleration=1;
             tuning.specialChargeProbabilities=new float[6];
             spirit=ScriptableObject.CreateInstance<SpiritDefinition>();spirit.baseSpeed=600;
         }
@@ -57,9 +57,8 @@ namespace Ohajiki.Tests
             Assert.AreEqual(expected,sim.DamageWeight,1e-6,"missile cascade shares the shot hit index");
             sim.Tick(.1f);Assert.AreEqual(1,sim.AllClearCount);Assert.AreEqual(1,sim.ResetCount);
         }
-        [TestCase(false, false)] [TestCase(true, false)]
-        [TestCase(false, true)] [TestCase(true, true)]
-        public void RocketsTravelOutwardAndCollectOnArrivalEvenWhenTheSpiritStops(bool vertical, bool timeout)
+        [TestCase(false)] [TestCase(true)]
+        public void RocketsTravelOutwardAndCollectOnArrivalEvenWhenTheSpiritStops(bool vertical)
         {
             var sim = new ShotSimulation(tuning);
             foreach (var charge in sim.Charges) charge.Active = false;
@@ -77,8 +76,8 @@ namespace Ohajiki.Tests
                     sim.Charges[origin - stride * d].Active = true;
                     sim.Charges[origin + stride * d].Active = true;
                 }
-                if (timeout) tuning.maximumShotSeconds = .001f;
-                else tuning.stopSpeed = 2000;
+                // Stop the spirit by friction within this 1 ms contact step.
+                tuning.deceleration = 1000000;
             };
             sim.Prepare(false, source.Position.x);
             Assert.IsTrue(sim.Launch(Vector2.up * 300, spirit));
@@ -159,8 +158,9 @@ namespace Ohajiki.Tests
         }
         [Test] public void NaturallyStoppedShotDoesNotRefillAtTheFiveSecondBoundary()
         {
-            tuning.maximumShotSeconds=2;
-            var sim=ClearBoard();sim.Tick(6);
+            var sim=ClearBoard();
+            tuning.deceleration=spirit.Speed;
+            sim.Tick(6);
             Assert.IsFalse(sim.Moving);Assert.AreEqual(1,sim.ResetCount);Assert.IsFalse(sim.AwaitingAllClearRefill);
         }
         [Test] public void NoSimulationTimeLeavesThePendingTimerUnchanged()

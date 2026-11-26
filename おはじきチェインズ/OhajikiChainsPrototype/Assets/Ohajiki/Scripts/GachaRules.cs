@@ -23,8 +23,6 @@ namespace Ohajiki
                     if(play.order<1 || play.cost<0 || (play.drawCount!=1 && play.drawCount!=10) ||
                         play.purchaseLimit<0 || play.resetPeriod<0 || play.resetPeriod>4)
                     {error="ガチャプレイ設定が不正です: "+play.id;return false;}
-                    if(play.paidOnly)
-                    {error="有償宝石専用の抽選には有償・無償残高の分離が必要です: "+play.id;return false;}
                 }
             }
             if(!UsesRarity(banner))return true;

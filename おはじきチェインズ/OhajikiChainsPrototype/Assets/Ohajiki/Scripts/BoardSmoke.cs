@@ -264,6 +264,48 @@ namespace Ohajiki
             Debug.Log($"CHARGE ART: {assigned}/{elements.Length*effects.Length} master sprites assigned; all combinations verified on board.");
             battle.Restart();
         }
+        IEnumerator CaptureWarpArrival(PrototypeBattle battle)
+        {
+            var sim = battle.Simulation;
+            var view = battle.View;
+            Vector2? arrival = null;
+            void Record(Vector2 point) => arrival = point;
+            sim.Warped += Record;
+            battle.enabled = false;
+            try
+            {
+                foreach (var charge in sim.Charges) charge.Special = SpecialCharge.None;
+                var warp = sim.Charges[template.boardColumns / 2];
+                warp.Special = SpecialCharge.Warp;
+                sim.SetLaunchX(warp.Position.x);
+                battle.Select(battle.SelectedSlot);
+                Require(battle.Shoot(Vector2.up * 300), "warp shot starts");
+                for (int step=0; step<1000 && !arrival.HasValue; step++)
+                {
+                    sim.Tick(.002f);
+                    view.SampleShotTrails(sim);
+                }
+                Require(view.Board.GetComponentInChildren<SpiritShotTrail>().SampleCount==1,"warp starts a separate trail");
+                Require(arrival.HasValue, "warp charge teleports the projectile");
+                var marker = (RectTransform)view.Board.Find("Warp arrivals/Warp exit");
+                Require(marker && Vector2.Distance(marker.anchoredPosition,view.ProjectBoardPoint(arrival.Value))<.1f,
+                    "warp art is centered on the simulated arrival");
+                float appeared = Time.time;
+                for (int step=0; step<50; step++) sim.Tick(.002f);
+                view.UpdateSimulationVisuals(sim,battle.PlayerCard);
+                yield return Capture("02-warp-arrival");
+                while (Time.time < appeared+1.75f) yield return null;
+                Require(marker && marker.gameObject.activeInHierarchy,"warp stays visible for about two seconds");
+                yield return Until(()=>!marker,.65f,"warp marker expires");
+            }
+            finally
+            {
+                sim.Warped -= Record;
+                battle.enabled = true;
+                battle.Restart();
+            }
+        }
+
         IEnumerator CaptureRocketSweep(PrototypeBattle battle)
         {
             var sim = battle.Simulation;
@@ -359,6 +401,16 @@ namespace Ohajiki
             CheckShotLaneInput(battle);
             yield return Capture("01-board-540x960");
             yield return CaptureChargeVariants(battle);
+            Require(battle.Shoot(new Vector2(360,18)),"trail preview launch");
+            yield return new WaitForSeconds(.16f);
+            yield return Capture("02-shot-trail");
+            var wallLayer=battle.View.Board.Find("Wall impacts");
+            yield return Until(()=>wallLayer.GetComponentsInChildren<Image>().Any(i=>i.name=="Wall flash"),2,"shot hits the right wall");
+            var wallFlash=wallLayer.GetComponentsInChildren<Image>().First(i=>i.name=="Wall flash");
+            Require(Vector2.Dot(wallFlash.rectTransform.right,Vector2.left)>.99f,"sparks point into the lane");
+            yield return Capture("02-wall-impact");
+            battle.Restart();
+            yield return CaptureWarpArrival(battle);
             yield return CaptureRocketSweep(battle);
             foreach(var size in new[]{new Vector2Int(480,800),new Vector2Int(720,900)})
             {
@@ -368,7 +420,7 @@ namespace Ohajiki
             Screen.SetResolution(540,960,FullScreenMode.Windowed);yield return new WaitForSeconds(.25f);
             // A deterministic first shot clears all 64 via missile chaining before the delay starts.
             // This smoke owns its temporary tuning/cards and destroys them after battle teardown.
-            var durable=Instantiate(template);durable.deceleration=1;durable.maximumShotSeconds=14;
+            var durable=Instantiate(template);durable.deceleration=1;
             durable.playerDeck=template.playerDeck.Select(s=>Instantiate(s)).ToArray();
             durable.enemyDeck=template.enemyDeck.Select(s=>Instantiate(s)).ToArray();
             // A board/refill fixture must survive its forced 64-hit missile cascade,
@@ -380,12 +432,19 @@ namespace Ohajiki
             Require(battle.Shoot(Vector2.up*300),"cascade launch");
             yield return Until(()=>sim.AllClearCount==1,4,"all-clear fires once after the rockets reach the last cells");
             Require(sim.Collected==64&&sim.Charges.All(c=>!c.Active),"all 64 consumed in one chain");
-            yield return Until(()=>sim.AllClearWaitSeconds>=.65f,2,"banner reaches center");
+            yield return Until(()=>sim.AllClearWaitSeconds>=.15f,2,"central impact reaches peak");
+            var field=(RectTransform)battle.View.Board.Find("ChargeField");
+            var impact=feedback.transform.Find("AllClearImpact");
+            Require(Vector3.Distance(impact.position,field.TransformPoint(field.rect.center))<1,"all-clear at puzzle center");
+            var shotTrail=battle.View.Board.GetComponentInChildren<SpiritShotTrail>();
+            Require(shotTrail && shotTrail.SampleCount>=2 && !shotTrail.raycastTarget,"moving shot draws a ribbon");
+            yield return Capture("03-all-clear-impact");
+            yield return Until(()=>sim.AllClearWaitSeconds>=.65f,2,"centered text settles");
             Require(feedback.AllClearVisible,"gold banner appears");
             var label=battle.View.GetComponentsInChildren<TMP_Text>().Single(t=>t.name=="AllClearText");
             Require(label.text=="全消し"&&label.color.r>.95f&&label.color.g>.7f&&label.color.b<.3f,"gold Japanese all-clear label");
             float x=feedback.AllClearPosition.x;yield return new WaitForSeconds(.08f);
-            Require(feedback.AllClearPosition.x<x,"banner scrolls right to left");
+            Require(feedback.AllClearPosition.x==x && feedback.AllClearPosition==Vector2.zero,"all-clear stays centered");
             battle.TogglePause();float pausedAge=sim.AllClearWaitSeconds;var pausedPosition=feedback.AllClearPosition;
             yield return Capture("03-all-clear-gold");yield return new WaitForSeconds(.3f);
             Require(sim.AllClearWaitSeconds==pausedAge&&feedback.AllClearPosition==pausedPosition,"pause freezes refill and banner");
@@ -398,15 +457,38 @@ namespace Ohajiki
             Require(sim.Moving&&sim.Collected>=64&&sim.Matched>=64,"refill preserves moving shot and accumulated hits");
             Require(battle.View.Board.GetComponentsInChildren<RectTransform>().Any(r=>r.name.StartsWith("Charge_",StringComparison.Ordinal)),"refilled balls become visible immediately");
             yield return Capture("04-refilled-mid-shot");
-            battle.Restart();Require(!feedback.AllClearVisible&&!battle.Simulation.AwaitingAllClearRefill,"retry clears banner and timer");
-            durable.maximumShotSeconds=1;PlaceCascade(battle);
+            sim.Tick(3.2f); // The shot has travelled for over eight seconds since launch.
+            yield return null;
+            Require(battle.Phase==BattlePhase.PlayerShot && battle.State.ShotInProgress && sim.Moving,
+                "the turn stays in the shot phase while the spirit is still travelling");
+            battle.Restart();Require(shotTrail.SampleCount==0,"restart clears trail");Require(!feedback.AllClearVisible&&!battle.Simulation.AwaitingAllClearRefill,"retry clears banner and timer");
+            durable.deceleration=battle.PlayerCard.Speed;PlaceCascade(battle);
             Require(battle.Shoot(Vector2.up*300),"short-shot launch");
             yield return Until(()=>!battle.Simulation.Moving,3,"shot ends before delay");
             Require(battle.Simulation.ResetCount==1&&!battle.Simulation.AwaitingAllClearRefill,"stopped shot has no delayed refill");
             app.ReturnHome();foreach(var spirit in durable.playerDeck.Concat(durable.enemyDeck))Destroy(spirit);Destroy(durable);
             yield return new WaitForSeconds(.3f);
             Require(FindObjectsByType<BattleFeedback>(FindObjectsSortMode.None).Length==0,"return destroys all-clear UI");
-            Debug.Log("BOARD SMOKE PASS: framed 64-cell board with clear charge artwork and unobstructed input at 3 resolutions, missile-chain all-clear once, gold right-to-left banner 1-2 seconds, pause, five-second moving refill with visible cells and preserved hits, stopped-shot cancellation, retry and return cleanup.");
+            var stage=app.Session.Config.quests.quests.First(q=>q.category==QuestCategory.Main && app.Session.QuestAvailable(q.id,out _));
+            var layouts=new HashSet<string>();
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                app.EnterQuest(stage.id);
+                yield return Until(()=>app.Battle?.Simulation!=null,3,"same stage loads");
+                for(int restart=0;restart<2;restart++)
+                {
+                    if(restart>0)app.Battle.Restart();
+                    var cells=app.Battle.Simulation.Charges;
+                    Require(cells.Length==64 && cells.All(c=>c.Active),"complete initial board");
+                    string layout=string.Join(",",cells.Select(c=>$"{(int)c.Element}.{(int)c.Special}"));
+                    Require(layouts.Add(layout),"fresh layout on each stage entry and restart");
+                }
+                yield return Capture("fresh-board-"+(attempt+1));
+                app.ReturnHome();
+                yield return null;
+            }
+            Debug.Log("BOARD RANDOM PASS: six distinct layouts on three entries to "+stage.id+" and three restarts.");
+            Debug.Log("BOARD SMOKE PASS: framed 64-cell board with clear charge artwork and unobstructed input at 3 resolutions, missile-chain all-clear once, shot trails, warp trail breaks, wall-contact flashes, centered gold impact 1-2 seconds, pause, five-second moving refill with visible cells and preserved hits, stopped-shot cancellation, retry and return cleanup.");
             Application.Quit(0);
         }
     }

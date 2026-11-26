@@ -11,18 +11,21 @@ namespace Ohajiki
         GameObject world;
         Camera movieCamera;
         RenderTexture target;
-        Transform orb,portrait,innerRing,outerRing,beam;
-        Material orbMaterial,portraitMaterial;
+        Transform capsule,orb,orbHalo,innerRing,outerRing,beam;
+        Material orbMaterial;
         Mesh crystal;
         UnityEngine.UI.RawImage screen;
         static readonly Vector3 Origin=new Vector3(10000,0,0);
         public Camera MovieCamera=>movieCamera;
         public RenderTexture Target=>target;
-        public void Initialize(RectTransform parent,HubWidgets ui)
+        public void Initialize(RectTransform parent,HubWidgets ui,Texture glowTexture)
         {
-            screen=ui.Rect(parent,"3D summon film",0,0,720,1280).gameObject.AddComponent<UnityEngine.UI.RawImage>();
+            var size=parent.rect.size;
+            screen=ui.Rect(parent,"3D summon film",0,0,size.x,size.y).gameObject.AddComponent<UnityEngine.UI.RawImage>();
             screen.raycastTarget=false;
-            target=new RenderTexture(540,960,24,RenderTextureFormat.ARGB32){name="Summon film",antiAliasing=1};target.Create();screen.texture=target;
+            const int filmWidth=540;
+            int filmHeight=Mathf.RoundToInt(filmWidth*size.y/size.x);
+            target=new RenderTexture(filmWidth,filmHeight,24,RenderTextureFormat.ARGB32){name="Summon film",antiAliasing=1};target.Create();screen.texture=target;
             world=new GameObject("Summon 3D set");world.transform.position=Origin;
             movieCamera=new GameObject("Summon movie camera",typeof(Camera)).GetComponent<Camera>();movieCamera.transform.SetParent(world.transform,false);
             movieCamera.targetTexture=target;movieCamera.cullingMask=1<<31;movieCamera.clearFlags=CameraClearFlags.SolidColor;
@@ -58,20 +61,38 @@ namespace Ohajiki
                 Piece(PrimitiveType.Sphere,"Distant cloud",new Vector3(Mathf.Sin(a)*radius,5+i%5*.7f,Mathf.Cos(a)*radius),new Vector3(2.4f,.7f,1.4f),cloud);
             }
             outerRing=Ring("Orbit rune outer",2.45f,.035f,gold);innerRing=Ring("Orbit rune inner",1.8f,.025f,teal);
-            orbMaterial=Material(new Color(.3f,.75f,1),.15f);
+            var glaze=Material(Color.white,.07f);
+            glaze.SetFloat("_CapsulePattern",1f);
+            capsule=Piece(PrimitiveType.Sphere,"Patterned summon capsule",Vector3.up*3.5f,Vector3.one*1.6f,glaze);
+            orbMaterial=Material(Color.white);
             orb=Piece(PrimitiveType.Sphere,"Spirit orb",new Vector3(0,3,0),Vector3.one*1.35f,orbMaterial);
-            portrait=Piece(PrimitiveType.Quad,"Spirit inside orb",Vector3.zero,Vector3.one,PortraitMaterial());
-            portraitMaterial=portrait.GetComponent<Renderer>().sharedMaterial;
+            var haloMaterial=new Material(Resources.Load<Shader>("UI/SummonPortrait"));
+            haloMaterial.mainTexture=glowTexture;
+            haloMaterial.SetColor("_Color",Color.white);
+            materials.Add(haloMaterial);
+            orbHalo=Piece(PrimitiveType.Quad,"White orb halo",Vector3.zero,Vector3.one*3,haloMaterial);
+            orbHalo.SetParent(orb,false);
+            orbHalo.gameObject.SetActive(false);
             beam=Piece(PrimitiveType.Cylinder,"Release pillar",new Vector3(0,3,0),new Vector3(.25f,3,.25f),Material(new Color(1,.93f,.52f),1));
             beam.gameObject.SetActive(false);
             Material starlight=Material(new Color(1,.9f,.3f),.6f);
             for(int i=0;i<MasterConstants.GetInt("GachaStage3D.moteCount",36);i++)stars.Add(GemPiece("Orbit mote",Vector3.zero,new Vector3(.065f,.13f,.065f),starlight));
-            Film(0,0,0);
+        }
+        public void SetOrbRarity(int rarity)
+        {
+            var color=rarity switch
+            {
+                2 or 3 => new Color(.68f,.73f,.78f),
+                4 => new Color(.98f,.69f,.14f),
+                5 => Color.white,
+                _ => new Color(.72f,.33f,.16f)
+            };
+            orbMaterial.SetColor("_BaseColor",color);
+            orbMaterial.SetFloat("_Glow",rarity==5?.40f:.08f);
+            orbHalo.gameObject.SetActive(rarity==5);
         }
         Material Material(Color color,float glow=0)
         {var m=new Material(Resources.Load<Shader>("UI/SummonSurface"));m.SetColor("_BaseColor",color);m.SetFloat("_Glow",glow);materials.Add(m);return m;}
-        Material PortraitMaterial()
-        {var m=new Material(Resources.Load<Shader>("UI/SummonPortrait"));materials.Add(m);return m;}
         Transform Piece(PrimitiveType type,string name,Vector3 position,Vector3 scale,Material material)
         {
             var obj=GameObject.CreatePrimitive(type);obj.name=name;obj.layer=31;obj.transform.SetParent(world.transform,false);
@@ -106,47 +127,39 @@ namespace Ohajiki
             obj.transform.localPosition=position;obj.transform.localScale=scale;obj.GetComponent<MeshFilter>().sharedMesh=crystal;
             obj.GetComponent<MeshRenderer>().sharedMaterial=material;return obj.transform;
         }
-        public void SetSpirit(SpiritDefinition spirit)
-        {
-            Color color=HubWidgets.Elements[(int)spirit.element];orbMaterial.SetColor("_BaseColor",Color.Lerp(color,Color.white,.25f));
-            var sprite=spirit.portrait;
-            portraitMaterial.mainTexture=sprite!=null?sprite.texture:null;
-            portrait.gameObject.SetActive(sprite!=null);
-            if(sprite!=null)
-            {
-                Rect r=sprite.textureRect;portraitMaterial.mainTextureScale=new Vector2(r.width/sprite.texture.width,r.height/sprite.texture.height);
-                portraitMaterial.mainTextureOffset=new Vector2(r.x/sprite.texture.width,r.y/sprite.texture.height);
-            }
-            portraitMaterial.SetColor("_Color",new Color(1,1,1,.52f));
-        }
         public void Show(bool value){world.SetActive(value);screen.gameObject.SetActive(value);}
-        // stage 0: crane/orbit shot; stage 1: falling marble; stage 2: release.
-        public void Film(int stage,float p,float clock)
+        public void Film(SummonPhase phase,float p,float clock)
         {
-            float angle=Mathf.Lerp(-.7f,.05f,Mathf.SmoothStep(0,1,stage==0?p:1));
-            float distance=stage==0?Mathf.Lerp(11,7.2f,p):7.2f;
-            movieCamera.transform.localPosition=new Vector3(Mathf.Sin(angle)*distance,stage==0?Mathf.Lerp(5.2f,3.3f,p):3.3f,-Mathf.Cos(angle)*distance);
-            Vector3 look=new Vector3(0,stage==0?Mathf.Lerp(2.1f,2.7f,p):2.1f,0);
-            float y=stage==0?3.5f+Mathf.Sin(clock*1.8f)*.18f:stage==1?Mathf.Lerp(7.5f,1.25f,Mathf.Min(1,p/.72f)*Mathf.Min(1,p/.72f)):
-                1.25f;
-            if(stage==1 && p>.72f)y+=Mathf.Sin((p-.72f)/.28f*Mathf.PI)*.45f;
-            orb.localPosition=new Vector3(0,y,0);orb.localScale=Vector3.one*1.35f*(stage==2?1+p*1.7f:1);
+            bool approach=phase==SummonPhase.Approach;
+            bool release=phase==SummonPhase.Release;
+            bool dispensing=phase==SummonPhase.Drop || release;
+            float travel=release?1:dispensing?Mathf.SmoothStep(0,1,p):0;
+            float entry=approach?Mathf.SmoothStep(0,1,p):1;
+            float angle=Mathf.Lerp(-.7f,.05f,entry);
+            float distance=Mathf.Lerp(11,7.2f,entry);
+            movieCamera.transform.localPosition=new Vector3(Mathf.Sin(angle)*distance,
+                Mathf.Lerp(5.2f,3.3f,entry)-travel*1.35f,-Mathf.Cos(angle)*distance);
+            Vector3 look=Vector3.up*(Mathf.Lerp(2.1f,2.7f,entry)-travel*1.35f);
+            capsule.localPosition=Vector3.up*(3.5f+Mathf.Sin(clock*1.8f)*.10f);
+            capsule.localRotation=Quaternion.Euler(0,clock*32,0);
+            orb.gameObject.SetActive(dispensing);
+            orb.localPosition=Vector3.up*Mathf.Lerp(3.1f,1.12f,travel);
+            orb.localScale=Vector3.one*(release?1+p*1.4f:Mathf.Lerp(.35f,1,travel));
             orb.localRotation=Quaternion.Euler(clock*30,clock*95,0);
-            if(stage==2)movieCamera.transform.localPosition+=new Vector3(Mathf.Sin(p*51),Mathf.Cos(p*43),0)*MasterConstants.GetFloat("GachaStage3D.releaseCameraShake",.07f)*(1-p);
+            if(release)movieCamera.transform.localPosition+=new Vector3(Mathf.Sin(p*51),Mathf.Cos(p*43),0)*MasterConstants.GetFloat("GachaStage3D.releaseCameraShake",.07f)*(1-p);
             movieCamera.transform.LookAt(Origin+look);
+            if(orbHalo.gameObject.activeSelf)
+                orbHalo.rotation=movieCamera.transform.rotation;
             float normalField=MasterConstants.GetFloat("GachaStage3D.cameraFieldOfView",44);
-            movieCamera.fieldOfView=stage==2?Mathf.Lerp(normalField,MasterConstants.GetFloat("GachaStage3D.releaseFieldOfView",36),p):normalField;
-            Vector3 toward=(movieCamera.transform.position-orb.position).normalized;
-            portrait.position=orb.position+toward*.69f;portrait.rotation=Quaternion.LookRotation(-toward);
-            portrait.localScale=Vector3.one*(stage==2?1.1f+p:1.1f);
-            innerRing.localPosition=new Vector3(0,stage==0?2.5f:.6f,0);outerRing.localPosition=new Vector3(0,stage==0?3:.62f,0);
-            innerRing.localRotation=Quaternion.Euler(stage==0?18:0,clock*55,stage==0?24:0);
-            outerRing.localRotation=Quaternion.Euler(stage==0?-20:0,-clock*40,stage==0?-15:0);
-            innerRing.localScale=outerRing.localScale=Vector3.one*(stage==2?1+p*1.5f:1);
-            beam.gameObject.SetActive(stage==2);beam.localScale=new Vector3(.2f+p*.85f,5,.2f+p*.85f);
+            movieCamera.fieldOfView=release?Mathf.Lerp(normalField,MasterConstants.GetFloat("GachaStage3D.releaseFieldOfView",36),p):normalField;
+            innerRing.localPosition=new Vector3(0,!dispensing?2.5f:.6f,0);outerRing.localPosition=new Vector3(0,!dispensing?3:.62f,0);
+            innerRing.localRotation=Quaternion.Euler(!dispensing?18:0,clock*55,!dispensing?24:0);
+            outerRing.localRotation=Quaternion.Euler(!dispensing?-20:0,-clock*40,!dispensing?-15:0);
+            innerRing.localScale=outerRing.localScale=Vector3.one*(release?1+p*1.5f:1);
+            beam.gameObject.SetActive(release);beam.localScale=new Vector3(.2f+p*.85f,5,.2f+p*.85f);
             for(int i=0;i<stars.Count;i++)
             {
-                float a=i*2.4f+clock*(.6f+i%3*.15f),radius=stage==2?1+p*6:1.8f+i%5*.35f;
+                float a=i*2.4f+clock*(.6f+i%3*.15f),radius=release?1+p*6:1.8f+i%5*.35f;
                 stars[i].localPosition=new Vector3(Mathf.Sin(a)*radius,.8f+Mathf.Repeat(i*.21f+clock*.4f,4),Mathf.Cos(a)*radius);
                 stars[i].localRotation=Quaternion.Euler(clock*80,i*30,clock*45);
             }

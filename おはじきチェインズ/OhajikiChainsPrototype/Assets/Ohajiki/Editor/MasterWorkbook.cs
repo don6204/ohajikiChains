@@ -101,12 +101,14 @@ public sealed class MasterWorkbook
                 if(target.Contains("..")||target.Contains(":")||target.Contains("\\"))throw new InvalidDataException("不正なシート参照です");
                 target=target.StartsWith("/")?target.TrimStart('/'):"xl/"+target;
                 var raw=new List<Row>();var data=new List<Row>();var columns=new Dictionary<string,string>(StringComparer.Ordinal);
-                bool isTable=name!="基本構成"&&name!="参照テーブル";
+                // Mission authoring sheets have no runtime consumer yet.
+                bool isTable=name!="基本構成" && name!="参照テーブル" && name!="ミッション" && name!="ミッション報酬";
                 foreach(var element in ReadXml(zip.GetEntry(target)).Descendants(S+"sheetData").Elements(S+"row"))
                 {
                     int number=int.Parse((string)element.Attribute("r"),CultureInfo.InvariantCulture);
                     var cells=element.Elements(S+"c").ToArray();
                     string marker=Value(cells.FirstOrDefault(c=>(string)c.Attribute("r")=="A"+number),shared,true);
+                    marker=marker?.Replace('＃','#');
                     if(marker=="#END")break;
                     if(marker!=null&&marker.StartsWith("#",StringComparison.Ordinal))continue;
                     var row=new Row { Sheet=name,Number=number };

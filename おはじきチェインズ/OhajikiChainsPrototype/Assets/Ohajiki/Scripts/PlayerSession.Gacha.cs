@@ -51,6 +51,10 @@ namespace Ohajiki
             return (string.IsNullOrEmpty(bannerId)?banner.ToString(CultureInfo.InvariantCulture):bannerId)+"|"+play.id+"|"+period;
         }
         public bool CanDraw(int banner,int count,out string error)=>TryGachaQuote(banner,count,out _,out _,out _,out _,out error);
+        internal const string InsufficientGemsMessage="宝石が不足しています";
+        internal const string InsufficientPaidGemsMessage="有償宝石が不足しています";
+        public bool IsPaidDraw(int banner,int count) => GachaRules.UsesPlays(Config.banners[banner]) &&
+            AvailablePlay(banner,count,ShopCalendar.Today(clock()))?.paidOnly==true;
         bool TryGachaQuote(int banner,int count,out int cost,out int bonus,out GachaPlayOption play,out string playKey,out string error)
         {
             error=null;cost=bonus=0;play=null;playKey=null;
@@ -64,12 +68,12 @@ namespace Ohajiki
                 DateTime date=ShopCalendar.Today(now);
                 play=AvailablePlay(banner,count,date);
                 if(play==null){error="この抽選の利用回数が上限に達しているか、未設定です";return false;}
-                if(play.paidOnly){error="有償宝石専用の抽選は未対応です";return false;}
                 cost=play.cost;playKey=PlayKey(banner,play,date);
+                if(play.paidOnly && PaidGems<cost){error=$"{InsufficientPaidGemsMessage}（必要 {cost} / 有償所持 {PaidGems}）";return false;}
             }
             else cost=count==1?(usedSingleDiscounts.Contains(banner)?Config.singleGems:Config.firstSingleGems):Config.tenGems;
             bonus=count==10?Config.tenBonusGems:0;
-            if(Gems<cost){error=$"宝石が不足しています（必要 {cost} / 所持 {Gems}）";return false;}
+            if(Gems<cost){error=$"{InsufficientGemsMessage}（必要 {cost} / 所持 {Gems}）";return false;}
             if((long)Gems-cost+bonus>int.MaxValue){error="宝石の所持上限です";return false;}
             return true;
         }
@@ -87,7 +91,8 @@ namespace Ohajiki
                 ids[i]=id;fresh[i]=copies[id]==0 && prior==0;quantities[i]=entry.quantity;additions[id]=prior+entry.quantity;
             }
             // All validation precedes this one synchronous commit.
-            Gems=Gems-cost+bonus;
+            SpendGems(cost,play?.paidOnly==true);
+            Gems+=bonus;
             foreach(var pair in additions)copies[pair.Key]+=pair.Value;
             if(count==1)usedSingleDiscounts.Add(banner);
             if(playKey!=null && play.purchaseLimit>0)

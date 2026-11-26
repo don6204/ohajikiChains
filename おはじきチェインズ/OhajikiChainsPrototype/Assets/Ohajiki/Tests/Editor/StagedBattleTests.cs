@@ -15,6 +15,29 @@ namespace Ohajiki.Tests
             for(int i=0;i<12;i++){tuning.playerDeck[i]=spirit;tuning.enemyDeck[i]=spirit;}
         }
         [TearDown] public void TearDown(){UnityEngine.Object.DestroyImmediate(tuning);UnityEngine.Object.DestroyImmediate(spirit);}
+        [TestCase(false)] [TestCase(true)]
+        public void AllClearBoostsOnlyTheClearingSidesNextAction(bool enemy)
+        {
+            spirit.baseHp=5000;
+            tuning.allClearAttackMultiplier=1.25f;
+            var state=new BattleState(tuning);
+            if(enemy) state.Resolve(false,spirit,0,0,tuning);
+            var side=enemy?state.Enemy:state.Player;
+            var opponent=enemy?state.Player:state.Enemy;
+            side.SetAttackBoost(2,4);
+            state.BeginShot(enemy,spirit);
+            state.RecordAllClear();
+            state.RecordAllClear();
+            var current=state.Resolve(enemy,spirit,1,0,tuning);
+            Assert.AreEqual(200,current.normalDamage);
+            Assert.AreEqual(1,opponent.AttackMultiplier);
+            state.Resolve(!enemy,spirit,0,0,tuning);
+            var boosted=state.Resolve(enemy,spirit,1,0,tuning);
+            Assert.AreEqual(250,boosted.normalDamage);
+            Assert.AreEqual(Mathf.RoundToInt(71*2.5f),boosted.skillDamage);
+            state.Resolve(!enemy,spirit,0,0,tuning);
+            Assert.AreEqual(200,state.Resolve(enemy,spirit,1,0,tuning).normalDamage);
+        }
         [Test] public void NormalLowersHpBeforeSkillAndTurnAdvancesOnlyAfterSkill()
         {
             var state=new BattleState(tuning);

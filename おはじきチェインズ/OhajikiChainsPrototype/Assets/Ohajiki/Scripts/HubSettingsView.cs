@@ -12,10 +12,10 @@ namespace Ohajiki
         void SettingsPage()
         {
             Heading("設定","おはじきチェインズ  Ver. "+Application.version);
-            var list=ui.Scroll(content,12,24,632,785);
+            var list=ui.Scroll(content,12,24,632,777);
             SettingButton(list,"プロフィール",ShowProfile);
             SettingButton(list,"オプション",ShowOptions);
-            SettingButton(list,"戦友",()=>ShowInformation("戦友",$"戦友枠：0 / {session.FriendCapacity}\n戦友機能は準備中です。"));
+            SettingButton(list,"戦友",ShowFriends);
             SettingButton(list,"お知らせ",ShowNews);
             SettingButton(list,"図鑑",ShowCatalog);
             SettingButton(list,"データ引継ぎ",null);
@@ -36,13 +36,48 @@ namespace Ohajiki
             var row=ui.Row(list,64);
             ui.Button(row,label+(action==null?"（準備中）":""),0,0,614,64,action,action!=null);
         }
-        void SettingsModal(string title,string name)
+        void SettingsModal(string title,string name,bool fullScreen=false)
         {
-            OpenModal(name,SettingsBackground);
-            ui.Label(modal,title,48,1120,624,76,34,null,true);
+            OpenModal(name,SettingsBackground,fullScreen);
+            if(fullScreen)SpiritPanel(modal,"DialogPanel",32,102,656,modal.rect.height-204);
+            var heading=SpiritPanel(modal,"DialogTitle",64,1062,592,66,true);
+            SpiritText(heading,title,10,4,572,58,34).fontStyle=FontStyles.Bold;
         }
         void ModalBack(Action back=null)
         {ui.Button(modal,"戻る",160,64,400,72,()=>{CloseModal();back?.Invoke();});}
+        void ShowFriends()
+        {
+            SettingsModal("戦友","Friends");
+            ui.Button(modal,"プレイヤー検索",64,968,260,72,()=>ShowPlayerIdForm(false));
+            ui.Button(modal,"戦友申請",396,968,260,72,ShowFriendRequests);
+            ui.Label(modal,$"戦友枠：0 / {session.FriendCapacity}",64,530,592,82,26,null,true);
+            ModalBack();
+        }
+        void ShowFriendRequests()
+        {
+            SettingsModal("戦友申請","FriendRequests");
+            ui.Label(modal,"戦友申請の受信は準備中です。",64,530,592,82,25,null,true);
+            ModalBack(ShowFriends);
+        }
+        void ShowPlayerIdForm(bool forDuel)
+        {
+            const int idLength=10;
+            SettingsModal(forDuel?"プレイヤーIDで対戦":"プレイヤー検索",forDuel?"DuelById":"PlayerSearch");
+            ui.Label(modal,$"プレイヤーID（数字{idLength}桁）",64,866,592,60,26);
+            var input=CreateSettingsInput("PlayerIdInput");
+            input.keyboardType=TouchScreenKeyboardType.NumberPad;
+            input.characterLimit=idLength;
+            input.onValidateInput=(_,__,c)=>c>='0' && c<='9'?c:'\0';
+            var status=ui.Label(modal,"",64,568,592,70,23,null,true);
+            var search=ui.Button(modal,forDuel?"対戦を申し込む":"検索",172,668,376,72,()=>{
+                status.text=forDuel?"オンライン対戦の申し込みは準備中です。":"プレイヤーの通信検索は準備中です。";
+            },false);
+            input.onValueChanged.AddListener(value=>{
+                search.interactable=value.Length==idLength;
+                status.text="";
+            });
+            ModalBack(forDuel?null:(Action)ShowFriends);
+        }
         void ShowInformation(string title,string message)
         {
             SettingsModal(title,"Information");
@@ -80,13 +115,13 @@ namespace Ohajiki
             var label=ui.Label(parent,value,x,y,w,h,size);
             label.richText=false;label.overflowMode=TextOverflowModes.Ellipsis;
         }
-        void ShowProfile()
+        internal void ShowProfile()
         {
             SettingsModal("プロフィール","Profile");
             for(int slot=0;slot<3;slot++)
             {
                 int selected=slot,id=session.Favorite(slot);float x=48+slot*208;
-                var card=ui.Button(modal,"",x,866,200,220,()=>ChooseFavorite(selected)).transform;
+                var card=ui.Button(modal,"",x,836,200,220,()=>ChooseFavorite(selected)).transform;
                 card.name="Button_Favorite_"+slot;
                 ui.Label(card,slot==0?"① プレイヤーアイコン":"お気に入り "+(slot+1),6,174,188,40,15,null,true);
                 if(id>=0)
@@ -97,22 +132,22 @@ namespace Ohajiki
                 }
                 else ui.Label(card,"未設定",8,60,184,90,24,HubWidgets.Muted,true);
             }
-            ui.Label(modal,"二つ名："+(session.PlayerTitle??"未設定"),48,802,624,48,22,HubWidgets.Muted);
+            ui.Label(modal,"二つ名："+(session.PlayerTitle??"未設定"),48,788,624,46,22,HubWidgets.Muted);
             PlainLabel(modal,session.PlayerName??"名前未設定",48,723,460,64,28);
             ui.Button(modal,"名前変更",520,726,152,60,()=>EditProfileText(true,false));
             PlainLabel(modal,session.Greeting,48,627,460,80);
             ui.Button(modal,"ひとこと変更",520,637,152,60,()=>EditProfileText(false,false));
             ui.Label(modal,"プレイヤーID："+(session.PlayerId??"未発行"),48,552,460,56,23);
             ui.Button(modal,"コピー",520,552,152,56,()=>GUIUtility.systemCopyBuffer=session.PlayerId,session.PlayerId!=null);
-            var stats=ui.Panel(modal,"ProfileStatistics",48,226,624,300,HubWidgets.PanelColor);
+            var stats=SpiritPanel(modal,"ProfileStatistics",48,226,624,300,true);
             ui.Label(stats,$"ゲーム開始日　{session.StartedOn:yyyy/MM/dd}\nログイン総日数　{session.LoginDays}日\nキャラクター取得数　{session.AcquiredSpiritCount:N0}\nクエスト挑戦回数　{session.QuestAttempts:N0}\nマルチプレイ回数　{session.MultiplayerCount:N0}",24,16,576,268,24);
-            ui.Label(modal,"記録・設定はこの試作版の起動中に保持されます。",48,168,624,44,18,HubWidgets.Muted,true);
             ModalBack(()=>{if(Page==HubPage.Home)Render();});
         }
-        void ChooseFavorite(int slot, bool fromHome = false)
+        void ChooseFavorite(int slot, bool fromHome = false,float scrollPosition=1f)
         {
             SettingsModal("お気に入り "+(slot+1)+" を選ぶ","FavoriteSelection");
-            var list=ui.Scroll(modal,48,260,624,800);
+            var list=ui.Scroll(modal,48,260,624,790);
+            var scroll=list.GetComponentInParent<ScrollRect>();
             foreach(int id in session.FindSpirits(-1,0,0))
             {
                 int selected=id;var spirit=session.Config.catalog[id];var row=ui.Row(list,92);
@@ -127,29 +162,109 @@ namespace Ohajiki
                     else ShowProfile();
                 }).transform;
                 button.name="Button_FavoriteSpirit_"+id;
+                BindSpiritHold(button.GetComponent<Button>(),()=>{
+                    float position=scroll.verticalNormalizedPosition;
+                    OpenSpiritProfile(selected,()=>ChooseFavorite(slot,fromHome,position));
+                });
                 ui.Portrait(button,spirit.portrait,12,8,66,76);
                 ui.Label(button,spirit.displayName+"　Lv"+session.Level(id),96,0,496,92,24);
             }
+            LayoutRebuilder.ForceRebuildLayoutImmediate(list);
+            scroll.verticalNormalizedPosition=scrollPosition;
             if(slot>0 && !fromHome)ui.Button(modal,"この枠を未設定にする",100,168,520,64,()=>{session.SetFavorite(slot,-1);ShowProfile();});
             ModalBack(fromHome ? null : (Action)ShowProfile);
         }
-        void EditProfileText(bool name,bool required)
+        TMP_InputField CreateSettingsInput(string fieldName)
         {
-            SettingsModal(name?"プレイヤー名を入力":"ひとことを入力",required?"RequiredPlayerName":"ProfileText");
-            ui.Label(modal,required?"冒険を始める前に、名前を決めましょう。":"内容を入力して保存してください。",48,930,624,90,25,null,true);
-            var fieldRoot=ui.Panel(modal,"ProfileInput",64,768,592,86,Color.white,true);
+            var fieldRoot=SpiritPanel(modal,fieldName,64,768,592,86,true);
+            // TMP creates its selection/caret renderer on enable, after the text and viewport are assigned.
+            fieldRoot.gameObject.SetActive(false);
+            var fieldSurface=fieldRoot.GetComponent<SpiritMenuPlate>();
+            fieldSurface.raycastTarget=true;
             var viewport=ui.Rect(fieldRoot,"TextViewport",16,10,560,66);
             viewport.gameObject.AddComponent<RectMask2D>();
-            var text=ui.Label(viewport,"",0,0,560,66,28);text.richText=false;
-            text.textWrappingMode=TextWrappingModes.NoWrap;
+            var text=ui.Label(viewport,"",0,0,560,66,28);
+            // TMP uses the rendered line's ascender and descender for a middle-aligned caret.
+            text.alignment=TextAlignmentOptions.Left;
+            text.textWrappingMode=TextWrappingModes.PreserveWhitespaceNoWrap;
             var input=fieldRoot.gameObject.AddComponent<TMP_InputField>();
             input.textViewport=viewport;input.textComponent=text;
-            input.targetGraphic=fieldRoot.GetComponent<Image>();input.lineType=TMP_InputField.LineType.SingleLine;
-            input.text=name?(session.PlayerName??""):session.Greeting;
+            input.targetGraphic=fieldSurface;input.lineType=TMP_InputField.LineType.SingleLine;
+            input.richText=false;
+            input.onFocusSelectAll=false;
+            input.caretWidth=3;
+            input.caretBlinkRate=0;
+            fieldRoot.gameObject.SetActive(true);
+            return input;
+        }
+        void EditProfileText(bool name,bool required,string draftText=null)
+        {
+            SettingsModal(name?"プレイヤー名を入力":"ひとことを入力",required?"RequiredPlayerName":"ProfileText",fullScreen:required);
+            ui.Label(modal,name?$"名前を{PlayerSession.MaxPlayerNameLength}文字以内で入力してください。":"内容を入力して保存してください。",48,930,624,90,25,null,true);
+            var input=CreateSettingsInput("ProfileInput");
+            input.text=draftText??(name?(session.PlayerName??""):session.Greeting);
+            input.stringPosition=input.text.Length;
+            input.ActivateInputField();
             var error=ui.Label(modal,"",64,662,592,80,22,new Color(.7f,.14f,.1f),true);
+            RectTransform warning=null;
+            void WarnNameLength()
+            {
+                if(warning!=null)return;
+                int caret=input.stringPosition;
+                var form=modal.GetComponent<CanvasGroup>();
+                form.interactable=false;
+                warning=ui.Panel(modal,"NameLengthWarning",0,0,modal.rect.width,modal.rect.height,new Color(0,0,0,.6f),true);
+                warning.gameObject.AddComponent<CanvasGroup>().ignoreParentGroups=true;
+                var box=SpiritPanel(warning,"Dialog",60,(modal.rect.height-282)/2,600,282);
+                SpiritText(box,"12文字以上は入力出来ません。",18,112,564,136,32);
+                var ok=ui.Button(box,"OK",166,30,268,70,()=>{
+                    warning.gameObject.SetActive(false);
+                    Destroy(warning.gameObject);
+                    warning=null;
+                    form.interactable=true;
+                    input.stringPosition=Mathf.Clamp(caret,0,input.text.Length);
+                    input.Select();
+                    input.ActivateInputField();
+                },true,HubWidgets.Accent);
+                ok.Select();
+            }
+            if(name)
+            {
+                string previous=input.text;
+                input.onValueChanged.AddListener(value=>{
+                    int length=PlayerSession.PlayerNameLength(value);
+                    if(warning==null && (length<=PlayerSession.MaxPlayerNameLength || length<PlayerSession.PlayerNameLength(previous))){
+                        previous=value;
+                        error.text="";
+                        return;
+                    }
+                    input.SetTextWithoutNotify(previous);
+                    WarnNameLength();
+                });
+            }
             ui.Button(modal,required?"冒険をはじめる":"保存",100,530,520,80,()=>{
-                if(name && !session.SetPlayerName(input.text)){error.text="名前を入力してください。";return;}
-                if(!name)session.SetGreeting(input.text);
+                if(warning!=null)return;
+                if(name && (string.IsNullOrWhiteSpace(input.text) || PlayerSession.PlayerNameLength(input.text)>PlayerSession.MaxPlayerNameLength)){
+                    if(PlayerSession.PlayerNameLength(input.text)>PlayerSession.MaxPlayerNameLength){WarnNameLength();return;}
+                    error.text="名前を入力してください。";
+                    input.ActivateInputField();
+                    return;
+                }
+                if(name)
+                {
+                    string proposed=input.text.Trim();
+                    if(!required && proposed!=session.PlayerName)
+                    {
+                        Confirm("名前を変更しますか？",session.PlayerName+"　→　"+proposed,()=>{
+                            session.SetPlayerName(proposed);
+                            ShowProfile();
+                        });
+                        modalCancelled=()=>EditProfileText(true,false,proposed);
+                        return;
+                    }
+                    session.SetPlayerName(proposed);
+                }
+                else session.SetGreeting(input.text);
                 CloseModal();if(required)Render();else ShowProfile();
             },true,HubWidgets.Accent);
             if(!required)ModalBack(ShowProfile);
@@ -157,7 +272,7 @@ namespace Ohajiki
         void ShowOptions()
         {
             SettingsModal("オプション","Options");
-            ui.Label(modal,"サウンド設定",48,1030,624,62,28);
+            ui.Label(modal,"サウンド設定",48,1009,624,49,28);
             string[] channels={"BGM","SE","ボイス"};
             for(int i=0;i<3;i++)
             {
@@ -185,25 +300,37 @@ namespace Ohajiki
                 ui.Button(modal,"ON",412,y,112,64,()=>{session.SetNotification(category,true);ShowOptions();},true,enabled?HubWidgets.Accent:HubWidgets.PanelColor);
                 ui.Button(modal,"OFF",540,y,112,64,()=>{session.SetNotification(category,false);ShowOptions();},true,!enabled?HubWidgets.Accent:HubWidgets.PanelColor);
             }
-            ui.Label(modal,"試作版では設定のみ保存。音声・通知配信は準備中です。",48,170,624,66,18,HubWidgets.Muted,true);
             ModalBack();
         }
-        void ShowCatalog()
+        void ShowCatalog() => ShowCatalog(1f);
+        void ShowCatalog(float position)
         {
-            SettingsModal("図鑑","Catalog");var list=ui.Scroll(modal,48,176,624,900);
+            SettingsModal("図鑑","Catalog");var list=ui.Scroll(modal,48,176,624,874);
+            var scroll=list.GetComponentInParent<ScrollRect>();
             for(int i=0;i<session.Config.catalog.Length;i++)
             {
-                var spirit=session.Config.catalog[i];var row=ui.Row(list,132);
-                ui.Portrait(row,spirit.portrait,8,12,94,108);
+                int id=i;
+                var spirit=session.Config.catalog[id];var row=ui.Row(list,132);
+                void ViewEntry()
+                {
+                    float position=scroll.verticalNormalizedPosition;
+                    OpenSpiritProfile(id,()=>ShowCatalog(position));
+                }
+                var button=ui.Button(row,"",0,0,606,129,ViewEntry);
+                button.name="Button_CatalogSpirit_"+id;
+                BindSpiritHold(button,ViewEntry);
+                if(spirit.portrait)ui.Portrait(row,spirit.portrait,8,12,94,108);
                 ui.Label(row,spirit.displayName,120,68,470,56,25);
                 ui.Label(row,new string('★',spirit.rarity)+"　"+(session.Copies(i)>0?"取得済み":"未取得"),120,16,470,48,22,HubWidgets.Muted);
             }
+            LayoutRebuilder.ForceRebuildLayoutImmediate(list);
+            scroll.verticalNormalizedPosition=position;
             ModalBack();
         }
         void ShowLegalNotice(Action back)
         {
             SettingsModal("特定商取引法に基づく表記","LegalNotice");
-            var list=ui.Scroll(modal,64,260,592,800);var row=ui.Row(list,780);
+            var list=ui.Scroll(modal,64,260,592,790);var row=ui.Row(list,780);
             ui.Label(row,session.Config.shop?.legalNotice??"販売条件は未設定です。",12,0,560,780,23);
             ModalBack(back);
         }

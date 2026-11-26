@@ -20,14 +20,16 @@ namespace Ohajiki
         bool supportImpact;
         public bool OverlayVisible => overlay.gameObject.activeSelf;
         readonly Color ink = SpiritUiSkin.Ink;
-        readonly Color muted = SpiritUiSkin.Muted;
         readonly Color[] colors = { new Color(1, .3f, .08f), new Color(.1f, .65f, 1), new Color(.3f, .82f, .2f), new Color(.73f, .37f, 1) };
         SpiritUiSkin skin;
         BattleTuning tuning;
-        TMP_Text enemyName, enemyStatusText, detailText, cutInText, impactText;
+        TMP_Text enemyName, enemyStatusText, cutInText, impactText;
         UnityEngine.UI.Image cutInArt;
         RectTransform detailPanel, energy, cutInPanel;
         UnityEngine.UI.Button[] cardButtons;
+        HubWidgets detailWidgets;
+        RectTransform detailBody;
+        SpiritDefinition displayedSpirit;
         public bool DetailsVisible => detailPanel.gameObject.activeSelf;
         readonly string[] elements = { "火", "水", "木", "無" };
         readonly string[] skills = { "固定攻撃", "固定回復", "固定防御", "割合攻撃", "割合回復", "割合防御", "攻撃アップ", "速度アップ", "悪効果解除", "攻撃ダウン", "速度ダウン" };
@@ -37,10 +39,11 @@ namespace Ohajiki
         UnityEngine.UI.Image[] chargeImages, cardImages;
         TMP_Text[] chargeLabels, cardLabels;
         UnityEngine.UI.Image playerFill, enemyFill;
-        RectTransform playerBar,enemyBar;
-        Vector2 playerBarHome,enemyBarHome;
-        bool shakeHp,shakeEnemyHp;
-        TMP_Text playerText, enemyText, turnText, statusText, chainText, deckText, overlayTitle, overlayBody, overlayButtonText;
+        RectTransform playerBar,enemyBar,enemyBarRim;
+        Vector2 playerBarHome,enemyBarHome,enemyBarRimHome;
+        const float HpShakeDuration = .5f;
+        float playerShakeLeft, enemyShakeLeft;
+        TMP_Text playerText, enemyText, turnText, chainText, deckText, overlayTitle, overlayBody, overlayButtonText;
         RectTransform chainPanel;
         Sprite circle;
         TMP_FontAsset font;
@@ -74,14 +77,18 @@ namespace Ohajiki
             es.transform.SetParent(transform);
             root = Rect("Screen", transform, 0, 0, 720, 1280);
             root.anchorMin = root.anchorMax = new Vector2(.5f, .5f); root.pivot = new Vector2(.5f, .5f); root.anchoredPosition = Vector2.zero;
-            Image(root, Color.white);
+            var scenery = Image(Rect("BattleScenery", root, 0, 0, 720, 1280), Color.white);
+            scenery.sprite = Resources.Load<Sprite>("UI/BattleScenery");
             CreateBattleHeader();
             CreateBoardLayout();
 
             // Leave this strip to the skill and damage readouts during a shot.
-            Image(Rect("Turn divider", root, 0, 973, 720, 1), new Color(.15f,.12f,.12f));
-            turnText = Label(root, "", 18, 976, 425, 54, 21, ink);
-            deckText = Label(root, "", 447, 976, 252, 54, 18, muted, TextAlignmentOptions.Right);
+            var turn = BattlePlate(root, "Turn plaque", 16, 980, 278, 43, BattleCream);
+            var stock = BattlePlate(root, "Deck count plaque", 467, 980, 237, 43, BattleCream);
+            turnText = Label(turn, "", 8, 2, 262, 39, 20, ink, TextAlignmentOptions.Center);
+            deckText = Label(stock, "", 6, 2, 225, 39, 17, ink, TextAlignmentOptions.Center);
+            FitHeaderText(turnText, 14, 20);
+            FitHeaderText(deckText, 12, 17);
             var chainViewport = Rect("EffectLevelViewport", root, 0, 967, 288, 74);
             chainViewport.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
             chainPanel = Rect("EffectLevel", chainViewport, 0, 0, 288, 74);
@@ -100,24 +107,23 @@ namespace Ohajiki
             Feedback=Rect("BattleFeedback",root,0,0,720,1280).gameObject.AddComponent<BattleFeedback>();
             Feedback.Initialize(Board, font, skin, tuning, playerBar, enemyBar, rocketLayer);
             CreateEffectsAndDetails();
-            overlay = Panel(root, "Overlay", 0, 0, 720, 1280, SpiritUiSkin.Paper);
+            overlay = Panel(root, "Overlay", 0, 0, 720, 1280, Color.white);
             overlay.GetComponent<UnityEngine.UI.Image>().raycastTarget = true;
-            skin.Backdrop(overlay,false);Panel(overlay,"Result parchment",38,90,644,1110,new Color(1,.97f,.84f,.94f));
-            Label(overlay, "OHAJIKI / CHAINS", 50, 1110, 620, 40, 24, new Color(.44f, .83f, .77f), TextAlignmentOptions.Center);
-            overlayTitle = Label(overlay, "おはじきチェインズ", 40, 1010, 640, 80, 43, ink, TextAlignmentOptions.Center);
+            overlay.GetComponent<UnityEngine.UI.Image>().sprite = scenery.sprite;
+            intro = Rect("Introduction",overlay,0,0,720,1280);
+            BattlePlate(intro,"Result parchment",38,100,644,1060,BattleCream);
+            overlayTitle = Label(intro, "おはじきチェインズ", 40, 1010, 640, 80, 43, ink, TextAlignmentOptions.Center);
             for (int i = 0; i < 3; i++)
             {
-                var portrait = Image(Rect("Hero", overlay, 50 + i * 210, 688 + (i % 2) * 25, 200, 270), Color.white);
+                var portrait = Image(Rect("Hero", intro, 50 + i * 210, 688 + (i % 2) * 25, 200, 270), Color.white);
                 portrait.sprite = portraits[i]; portrait.enabled=portraits[i]!=null; portrait.preserveAspect = true;
             }
-            overlayBody = Label(overlay, "", 58, 314, 604, 366, 25, ink, TextAlignmentOptions.Center);
+            overlayBody = Label(intro, "", 58, 314, 604, 366, 25, ink, TextAlignmentOptions.Center);
             overlayBody.enableAutoSizing = true;
             overlayBody.fontSizeMin = 22;
             overlayBody.fontSizeMax = 25;
-            var start = Button(overlay, "", 160, 226, 400, 76, () => { overlay.gameObject.SetActive(false); Restarted?.Invoke(); });
-            start.GetComponent<UnityEngine.UI.Image>().color = SpiritUiSkin.Accent;
-            overlayButtonText = Label(start, "", 0, 0, 400, 76, 26, Color.white, TextAlignmentOptions.Center);
-            Label(overlay, $"火 → 木 → 水 → 火　有利 ×{tuning.advantage} / 不利 ×{tuning.disadvantage}\n無属性はチャージのみ / 手札長押しで詳細", 60, 110, 600, 85, 20, muted, TextAlignmentOptions.Center);
+            var start = Button(intro, "", 160, 226, 400, 76, () => { overlay.gameObject.SetActive(false); Restarted?.Invoke(); });
+            overlayButtonText = Label(start, "", 0, 0, 400, 76, 26, ink, TextAlignmentOptions.Center);
             ShowOverlay("おはじきチェインズ", "① 下の4枚からスピリターを選ぶ\n② 下の横線を左右にドラッグして発射位置を決める\n③ ボールから飛ばしたい方向へスワイプ\n\n後ろへ撃つと下の壁で反射します。", "バトルをはじめる");
             Resize();
         }
@@ -144,8 +150,8 @@ namespace Ohajiki
             Feedback.SetDamageCounterVisible(phase==BattlePhase.PlayerShot || phase==BattlePhase.EnemyShot ||
                 phase==BattlePhase.Charging);
             // Avoid showing fragments of these secondary labels behind the shot feedback.
-            turnText.gameObject.SetActive(!feedbackVisible);
-            deckText.gameObject.SetActive(!feedbackVisible);
+            turnText.transform.parent.gameObject.SetActive(!feedbackVisible);
+            deckText.transform.parent.gameObject.SetActive(!feedbackVisible);
             for (int i = 0; i < charges.Length; i++)
             {
                 var c = sim.Charges[i]; charges[i].gameObject.SetActive(c.Active);
@@ -168,13 +174,6 @@ namespace Ohajiki
             chainVisible = showChain;
             chainPanel.gameObject.SetActive(showChain && (phase==BattlePhase.PlayerShot || phase==BattlePhase.EnemyShot || phase==BattlePhase.Charging));
             chainText.text = $"LV{BattleRules.EffectLevel(sim.Matched,tuning)}";
-        }
-        static string GuardText(Combatant side)
-        {
-            string text = side.GuardTurns > 0 ? $" / 防御{side.GuardTurns}回" : "";
-            if(!Mathf.Approximately(side.AttackMultiplier,1)) text += $" 攻×{side.AttackMultiplier:0.##}";
-            if(!Mathf.Approximately(side.SpeedMultiplier,1)) text += $" 速×{side.SpeedMultiplier:0.##}";
-            return text;
         }
         void ShowChargeArt(int index, ShotSimulation.Charge charge)
         {
@@ -255,7 +254,6 @@ namespace Ohajiki
         }
         public void MoveProjectile(Vector2 position, float radius)
         { PositionBoardProjectile(position, radius); }
-        public void SetStatus(string text) => statusText.text = text;
         public void SetAim(Vector2 origin, Vector2 delta)
         {
             PositionBoardAim(origin, delta);
@@ -263,6 +261,8 @@ namespace Ohajiki
         public void HideAim() => aim.gameObject.SetActive(false);
         public void ShowOverlay(string title, string body, string button)
         {
+            if(resultPage)resultPage.gameObject.SetActive(false);
+            intro.gameObject.SetActive(true);
             overlayTitle.text = title; overlayBody.text = body; overlayButtonText.text = button;
             overlay.gameObject.SetActive(true);
         }
@@ -283,38 +283,49 @@ namespace Ohajiki
             skin.Image(impactPanel,"Impact accent",skin.Shard,18,95,16,145,SpiritUiSkin.Gold,true);
             skin.Image(impactPanel,"Impact accent",skin.Shard,542,95,16,145,SpiritUiSkin.Gold,true);
             impactCaption=Label(impactPanel,"",20,135,520,50,25,Color.white,TextAlignmentOptions.Center);
+            FitHeaderText(impactCaption,14,25);
             impactText = Label(impactPanel,"",20,38,520,115,85,new Color(1,.91f,.4f),TextAlignmentOptions.Center);
             impactText.enableAutoSizing=true;impactText.fontSizeMin=34;impactText.fontSizeMax=85;
             skin.Text(impactText,true);
             impactText.outlineWidth=.18f; impactText.outlineColor=new Color(.25f,.10f,.015f,1);
             impactUnit=Label(impactPanel,"",20,3,520,46,23,SpiritUiSkin.Gold,TextAlignmentOptions.Center);
             impactPanel.gameObject.SetActive(false);
-            detailPanel = Panel(root,"SkillDetails",50,330,620,520,SpiritUiSkin.Paper);
-            detailText = Label(detailPanel,"",30,25,560,470,24,ink,TextAlignmentOptions.Center);
-            detailText.enableAutoSizing = true;
-            detailText.fontSizeMin = 16;
-            detailText.fontSizeMax = 24;
+            detailPanel = BattlePlate(root,"SkillDetails",50,330,620,520,BattleCream);
+            detailWidgets = new HubWidgets(font, skin);
             detailPanel.gameObject.SetActive(false);
         }
+
         public void ShowDetails(SpiritDefinition spirit)
         {
-            string powers = "";
-            for(int i=0;i<(spirit.skillPower?.Length??0);i++)
-                powers += $"Lv{i+1}: " + (spirit.skill != Skill.Cleanse && (int)spirit.skill >= (int)Skill.PercentAttack ? $"{spirit.skillPower[i]*100:0.#}%" : $"{spirit.skillPower[i]:0}") + "  ";
-            detailText.text = $"{elements[(int)spirit.element]} {spirit.displayName}  Lv{spirit.level}\nHP {spirit.Hp} / 攻撃 {spirit.Attack} / 速度 {spirit.Speed:0}\n\n{spirit.skillName} / {skills[(int)spirit.skill]}\n{powers}\n" +
-                (spirit.skill == Skill.Guard || spirit.skill == Skill.PercentGuard ? $"防御は相手の行動{spirit.guardTurns}回分\n" : "") +
-                ActionDescription(spirit) +
-                ((int)spirit.skill >= (int)Skill.AttackUp && spirit.skill != Skill.Cleanse ? $"能力変化は対象の行動{spirit.statusTurns}回分\n" : "") +
-                $"\n接触威力 = 攻撃 × (1 + (接触数−1) × {tuning.contactAttackFactor})\n強化・属性相性を反映し、ダメージUI着弾時に一括適用\n無属性も接触数に含む\n\n指・ボタンを離すと閉じます";
+            if (displayedSpirit != spirit)
+            {
+                if (detailBody)
+                {
+                    detailBody.gameObject.SetActive(false);
+                    Destroy(detailBody.gameObject);
+                }
+                displayedSpirit = spirit;
+                detailBody = detailWidgets.Rect(detailPanel,"SpiritProfile",0,0,620,520);
+                var portrait = spirit.portrait;
+                if (portrait) detailWidgets.Portrait(detailBody,portrait,16,403,108,108);
+                var rarity = detailWidgets.Plate(detailBody,"Rarity",131,474,214,34,SpiritMenuPlate.Face.Amber);
+                detailWidgets.SpiritText(rarity,"レアリティ　"+new string('★',spirit.rarity),5,1,204,32,17);
+                detailWidgets.CatalogNumber(detailBody,spirit,350,474,155,34,17);
+                detailWidgets.SpiritText(detailBody,$"Lv{spirit.level}",506,474,55,34,18);
+                detailWidgets.ElementMark(detailBody,spirit.element,563,471,39);
+                var name = detailWidgets.Plate(detailBody,"SpiritName",131,435,470,36,SpiritMenuPlate.Face.Card);
+                detailWidgets.SpiritText(name,spirit.displayName,6,1,458,34,24).fontStyle=FontStyles.Bold;
+                detailWidgets.SpiritText(detailBody,$"HP {spirit.Hp:N0}　攻撃 {spirit.Attack:N0}　速度 {spirit.Speed:0}",130,404,471,29,19);
+
+                var normal = detailWidgets.Plate(detailBody,"NormalSkill",12,196,596,206,SpiritMenuPlate.Face.Panel);
+                var action = detailWidgets.Plate(detailBody,"ActionSkill",12,61,596,131,SpiritMenuPlate.Face.Rose);
+                new SpiritSkillPanel(detailWidgets,normal,299).ShowNormal(spirit);
+                new SpiritSkillPanel(detailWidgets,action,187).ShowAction(spirit);
+                detailWidgets.SpiritText(detailBody,$"接触威力＝攻撃 × (1＋(接触数－1) × {tuning.contactAttackFactor})",14,35,592,24,16);
+                detailWidgets.SpiritText(detailBody,"無属性も集計・強化と属性相性を反映して着弾時に適用",14,13,410,23,14);
+                detailWidgets.SpiritText(detailBody,"離すと閉じます",437,13,167,23,16);
+            }
             detailPanel.gameObject.SetActive(true);
-        }
-        string ActionDescription(SpiritDefinition spirit)
-        {
-            if(spirit.actionSkill == ActionSkill.Trap)
-                return $"追加スキル 罠 / 対象 {elements[(int)spirit.trapTargetElement]}\n威力{spirit.trapDamage} / 相手{spirit.trapOpponentTurns}行動まで\n";
-            if(spirit.actionSkill == ActionSkill.Split)
-                return $"追加スキル 分裂 / 接触{spirit.splitContactThreshold}個で{spirit.splitTotalProjectiles}体\n";
-            return "";
         }
         public void HideDetails() => detailPanel.gameObject.SetActive(false);
         public void HideOverlay() => overlay.gameObject.SetActive(false);
@@ -325,11 +336,6 @@ namespace Ohajiki
             energy.gameObject.SetActive(phase == BattlePhase.Charging);
             cutInPanel.gameObject.SetActive(phase == BattlePhase.CutIn);
             bool impact=phase == BattlePhase.Impact || phase == BattlePhase.NormalImpact;
-            float elapsed=progress*(phase==BattlePhase.NormalImpact?Mathf.Max(.05f,tuning.normalImpactSeconds):tuning.impactSeconds);
-            // Only the struck bar and its fill move. The HUD, HP text and board stay fixed.
-            float shake=impact && shakeHp && elapsed<.5f
-                ? 5f*Mathf.Cos(elapsed*Mathf.PI*48)*Mathf.Pow(1-elapsed/.5f,2):0;
-            SetHpBarOffsets(shakeEnemyHp?0:shake,shakeEnemyHp?shake:0);
             impactPanel.gameObject.SetActive(impact);
             if(impact)
             {
@@ -361,18 +367,18 @@ namespace Ohajiki
         }
         public void ShowNormalImpact(ActionResult result)
         {
-            shakeHp=result.appliedNormalDamage>0;shakeEnemyHp=!result.enemy;
+            ShakeHpBar(!result.enemy, result.appliedNormalDamage);
             supportImpact=false;
-            impactCaption.text="通常攻撃";impactUnit.text="DAMAGE";
+            impactCaption.text=ImpactCaption("通常攻撃",result.normalGuardReduction);impactUnit.text="DAMAGE";
             impactText.text=$"{result.appliedNormalDamage:N0}";
-            impactText.color=Feedback.DamageColor(result.appliedNormalDamage);
+            DamageTextTint.Apply(impactText,result.appliedNormalDamage,Feedback.DamageColorStep);
             impactPanel.anchoredPosition=new Vector2(360,result.enemy?410:866);
             targetFlash.rectTransform.anchoredPosition = Feedback.HpTarget(result.enemy);
             Feedback.Impact(false,result.enemy,false);
         }
         public void ShowSkillImpact(ActionResult result,SpiritDefinition spirit)
         {
-            shakeHp=result.appliedSkillDamage>0;shakeEnemyHp=!result.enemy;
+            ShakeHpBar(!result.enemy, result.appliedSkillDamage);
             supportImpact=spirit.skill!=Skill.Attack && spirit.skill!=Skill.PercentAttack;
             string effect=$"{result.appliedSkillDamage:N0}";
             impactUnit.text="DAMAGE";
@@ -383,21 +389,51 @@ namespace Ohajiki
                 effect = result.statusEffect;
                 impactUnit.text = spirit.skill == Skill.Cleanse ? "解除" : $"対象の行動 {spirit.statusTurns}回";
             }
-            impactCaption.text=$"{spirit.skillName} / Lv{result.level}";impactText.text=effect;
-            impactText.color=supportImpact?new Color(.45f,1,.74f):Feedback.DamageColor(result.appliedSkillDamage);
+            impactCaption.text=ImpactCaption($"{spirit.skillName} / Lv{result.level}",result.skillGuardReduction);
+            impactText.text=effect;
+            if(supportImpact)
+            {
+                DamageTextTint.ResetStroke(impactText);
+                impactText.color=new Color(.45f,1,.74f);
+            }
+            else DamageTextTint.Apply(impactText,result.appliedSkillDamage,Feedback.DamageColorStep);
             bool affectsSelf = supportImpact && spirit.skill != Skill.AttackDown && spirit.skill != Skill.SpeedDown;
             bool bottom=affectsSelf?!result.enemy:result.enemy;
             impactPanel.anchoredPosition=new Vector2(360,bottom?410:866);
             targetFlash.rectTransform.anchoredPosition = Feedback.HpTarget(bottom);
             Feedback.Impact(true,result.enemy,affectsSelf);
         }
-        void SetHpBarOffsets(float player,float enemy)
+        static string ImpactCaption(string attack,int guardReduction) =>
+            guardReduction>0 ? $"{attack}　ガードで{guardReduction:N0}軽減" : attack;
+        internal void ShakeHpBar(bool enemyTarget, int damage)
         {
-            if(playerBar==null || enemyBar==null)return;
-            playerBar.anchoredPosition=playerFill.rectTransform.anchoredPosition=playerBarHome+Vector2.right*player;
-            enemyBar.anchoredPosition=enemyFill.rectTransform.anchoredPosition=enemyBarHome+Vector2.right*enemy;
+            if (damage <= 0) return;
+            if (enemyTarget) enemyShakeLeft = HpShakeDuration;
+            else playerShakeLeft = HpShakeDuration;
+            AdvanceHpShake(0);
         }
-        void OnDisable()=>SetHpBarOffsets(0,0);
+
+        internal void AdvanceHpShake(float dt)
+        {
+            if (playerShakeLeft <= 0 && enemyShakeLeft <= 0) return;
+            playerShakeLeft = Mathf.Max(0, playerShakeLeft - dt);
+            enemyShakeLeft = Mathf.Max(0, enemyShakeLeft - dt);
+            playerBar.anchoredPosition = playerFill.rectTransform.anchoredPosition =
+                playerBarHome + Vector2.up * HpShakeOffset(playerShakeLeft);
+            playerText.rectTransform.anchoredPosition = playerBar.anchoredPosition + Vector2.right * 8;
+            float enemyY = HpShakeOffset(enemyShakeLeft);
+            enemyBar.anchoredPosition = enemyFill.rectTransform.anchoredPosition = enemyBarHome + Vector2.up * enemyY;
+            enemyBarRim.anchoredPosition = enemyBarRimHome + Vector2.up * enemyY;
+        }
+
+        static float HpShakeOffset(float remaining)
+        {
+            float strength = remaining / HpShakeDuration;
+            return 5f * strength * strength * Mathf.Cos((HpShakeDuration - remaining) * Mathf.PI * 24f);
+        }
+
+        internal void ResetHpShake() => AdvanceHpShake(HpShakeDuration);
+        void OnDisable() => ResetHpShake();
         RectTransform Rect(string name, Transform parent, float x, float y, float w, float h)
         {
             var rt = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>(); rt.SetParent(parent, false);
@@ -418,13 +454,14 @@ namespace Ohajiki
         TMP_Text Label(Transform parent, string text, float x, float y, float w, float h, int size, Color color, TextAlignmentOptions align = TextAlignmentOptions.Left)
         {
             var label = Rect("Label", parent, x, y, w, h).gameObject.AddComponent<TextMeshProUGUI>();
+            label.parseCtrlCharacters = false;
             label.font = font; label.fontSize = size; label.color = color; label.text = text;
             label.alignment = align; label.raycastTarget = false; label.textWrappingMode = TextWrappingModes.Normal;
             if(size>=26)label.fontStyle=FontStyles.Bold;return label;
         }
         RectTransform Button(Transform parent, string text, float x, float y, float w, float h, Action action)
         {
-            var rect = Panel(parent, "Button", x, y, w, h, new Color(1,.89f,.61f));
+            var rect = BattlePlate(parent, "Button", x, y, w, h, HeaderGreen);
             rect.pivot=new Vector2(.5f,.5f);rect.anchoredPosition+=new Vector2(w*.5f,h*.5f);
             var image = rect.GetComponent<UnityEngine.UI.Image>(); image.raycastTarget = true;
             var button = rect.gameObject.AddComponent<UnityEngine.UI.Button>(); button.targetGraphic = image; button.onClick.AddListener(() => action());

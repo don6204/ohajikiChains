@@ -14,7 +14,9 @@ namespace Ohajiki
         public static readonly Color Accent=new Color(.08f,.53f,.58f);
         public static readonly Color Edge=new Color(.72f,.42f,.13f);
         public static readonly Color Paper=new Color(1,.98f,.90f);
-        public Sprite Plate,Border,Ball,Ring,Glow,Star,Shard,Burst,Fade;
+        public Sprite Plate,Border,Ball,Glow,Star,Shard,Burst,Fade;
+        [SerializeField, UnityEngine.Serialization.FormerlySerializedAs("Ring")] Sprite ring;
+        public Sprite Ring => ring != null ? ring : (ring = Make(3,128));
         Sprite damageBurst;
         public Sprite DamageBurst => damageBurst!=null ? damageBurst : (damageBurst=MakeDamageBurst());
         Sprite flatPlate,circle;
@@ -27,7 +29,7 @@ namespace Ohajiki
         {
             if(Plate!=null)return;
             outlineMaterial=Resources.Load<Material>("UI/FeedbackOutline");
-            Plate=Make(0,64);Border=Make(1,64);Ball=Make(2,128);Ring=Make(3,128);
+            Plate=Make(0,64);Border=Make(1,64);Ball=Make(2,128);
             Glow=Make(4,128);Star=Make(5,64);Shard=Make(6,64);Burst=Make(7,256);Fade=Make(8,32);
         }
         Sprite Make(int kind,int size)

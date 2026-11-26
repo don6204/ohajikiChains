@@ -8,12 +8,14 @@ namespace Ohajiki
     {
         readonly TMP_FontAsset font;
         readonly SpiritUiSkin skin;
+        readonly bool spiritMenu;
         public static readonly Color Ink = SpiritUiSkin.Ink;
         public static readonly Color Muted = SpiritUiSkin.Muted;
         public static readonly Color PanelColor = SpiritUiSkin.Panel;
         public static readonly Color Accent = SpiritUiSkin.Accent;
         public static readonly Color[] Elements = {new Color(.85f,.23f,.08f), new Color(.02f,.43f,.68f), new Color(.13f,.48f,.18f)};
-        public HubWidgets(TMP_FontAsset font,SpiritUiSkin skin=null) { this.font=font;this.skin=skin; }
+        public HubWidgets(TMP_FontAsset font,SpiritUiSkin skin=null,bool spiritMenu=false)
+        { this.font=font;this.skin=skin;this.spiritMenu=spiritMenu; }
         public RectTransform Rect(Transform parent,string name,float x,float y,float width,float height)
         {
             var rt=new GameObject(name,typeof(RectTransform)).GetComponent<RectTransform>(); rt.SetParent(parent,false);
@@ -30,28 +32,81 @@ namespace Ohajiki
         public TMP_Text Label(Transform parent,string text,float x,float y,float w,float h,int size=24,Color? color=null,bool center=false)
         {
             var label=Rect(parent,"Text",x,y,w,h).gameObject.AddComponent<TextMeshProUGUI>();
+            label.parseCtrlCharacters = false;
             label.font=font; label.text=text; label.fontSize=size; label.color=color??Ink;
             label.raycastTarget=false; label.textWrappingMode=TextWrappingModes.Normal;
             label.alignment=center?TextAlignmentOptions.Center:TextAlignmentOptions.MidlineLeft;
             if(size>=26)label.fontStyle=FontStyles.Bold;
             return label;
         }
+        public TMP_Text SpiritText(Transform parent,string text,float x,float y,float w,float h,int size,bool center=true)
+        {
+            var label=Label(parent,text,x,y,w,h,size,new Color32(40,36,25,255),center);
+            label.richText=false;
+            label.enableAutoSizing=true;
+            label.fontSizeMin=Mathf.Min(size,Mathf.Max(12,size*.73f));
+            label.fontSizeMax=size;
+            label.overflowMode=TextOverflowModes.Ellipsis;
+            return label;
+        }
+
+        public RectTransform Plate(Transform parent,string name,float x,float y,float w,float h,SpiritMenuPlate.Face face)
+        {
+            var rect=Rect(parent,name,x,y,w,h);
+            var plate=rect.gameObject.AddComponent<SpiritMenuPlate>();
+            plate.raycastTarget=false;
+            plate.face=face;
+            return rect;
+        }
         public UnityEngine.UI.Button Button(Transform parent,string title,float x,float y,float w,float h,Action action,bool enabled=true,Color? color=null)
         {
-            var rt=Panel(parent,"Button_"+title,x,y,w,h,color??PanelColor,true);
+            bool themed=spiritMenu && (!color.HasValue || color.Value.a>0);
+            var face=color==Accent?SpiritMenuPlate.Face.Primary:color==PanelColor?SpiritMenuPlate.Face.Card:
+                color.HasValue && color.Value.r>.9f && color.Value.b<.45f?SpiritMenuPlate.Face.Amber:SpiritMenuPlate.Face.Button;
+            var rt=themed?Plate(parent,"Button_"+title,x,y,w,h,face):Panel(parent,"Button_"+title,x,y,w,h,color??PanelColor,true);
             rt.pivot=new Vector2(.5f,.5f);rt.anchoredPosition+=new Vector2(w*.5f,h*.5f);
             var button=rt.gameObject.AddComponent<UnityEngine.UI.Button>();
-            button.targetGraphic=rt.GetComponent<UnityEngine.UI.Image>(); button.interactable=enabled;
+            button.targetGraphic=rt.GetComponent<UnityEngine.UI.Graphic>();button.targetGraphic.raycastTarget=true;button.interactable=enabled;
+
             button.onClick.AddListener(()=>action?.Invoke());
             Color fill=color??PanelColor;
-            Color textColor=fill.grayscale<.57f?Color.white:Ink;
-            Label(rt,title,6,0,w-12,h,20,enabled?textColor:Muted,true);
+            Color textColor=themed?(face==SpiritMenuPlate.Face.Primary?Color.white:Ink):fill.grayscale<.57f?Color.white:Ink;
+            var label=Label(rt,title,6,0,w-12,h,themed?23:20,enabled?textColor:Muted,true);
+            if(themed)
+            {
+                label.fontStyle=FontStyles.Bold;
+                label.enableAutoSizing=true;label.fontSizeMin=14;label.fontSizeMax=23;
+            }
             if(skin!=null)rt.gameObject.AddComponent<UiButtonMotion>();
             return button;
         }
+        public void CatalogNumber(Transform parent, SpiritDefinition spirit, float x, float y, float w, float h, int fontSize)
+        {
+            var plate = Plate(parent,"CatalogNumber",x,y,w,h,SpiritMenuPlate.Face.Card);
+            string number = spirit.catalogNumber > 0 ? spirit.catalogNumber.ToString("D4") : "―";
+            SpiritText(plate,"図鑑番号　"+number,10,1,w-16,h-2,fontSize,center:false);
+        }
+
+        public void ElementMark(Transform parent, Element element, float x, float y, float size)
+        {
+            string suffix = element == Element.Wood ? "Tree" : element.ToString();
+            var badge = skin.Image(parent,"ElementBadge",skin.Circle,x,y,size,size,new Color32(70,47,32,255)).rectTransform;
+            Color tint = element == Element.Fire ? new Color32(255,154,143,255) :
+                element == Element.Water ? new Color32(154,218,255,255) : new Color32(187,235,150,255);
+            skin.Image(badge,"Face",skin.Circle,2,2,size-4,size-4,tint);
+            var mark = Rect(badge,"ElementMark",0,0,size,size).gameObject.AddComponent<UnityEngine.UI.Image>();
+            mark.sprite = Resources.Load<Sprite>("UI/AttributeMark_"+suffix);
+            mark.preserveAspect = true;
+            mark.raycastTarget = false;
+            mark.enabled = mark.sprite != null;
+        }
+
         public void Portrait(Transform parent,Sprite sprite,float x,float y,float w,float h)
         {
-            var image=Rect(parent,"Portrait",x,y,w,h).gameObject.AddComponent<UnityEngine.UI.Image>();
+            var box=Rect(parent,"Portrait",x,y,w,h);
+            box.pivot=new Vector2(.5f,.5f);
+            box.anchoredPosition+=new Vector2(w*.5f,h*.5f);
+            var image=box.gameObject.AddComponent<UnityEngine.UI.Image>();
             image.sprite=sprite; image.enabled=sprite!=null; image.preserveAspect=true; image.raycastTarget=false;
         }
         public RectTransform Scroll(Transform parent,float x,float y,float w,float h)

@@ -9,40 +9,47 @@ namespace Ohajiki
     {
         public QuestCategory SelectedCategory { get; private set; }
         public string SelectedQuestId { get; private set; }
-        static readonly string[] QuestDescriptions={"冒険を進めて経験値を集めよう","期間限定の冒険とイベントポイント","易・普通・難に挑み、仲間を獲得","属性別パワーでスピリターを強化","5つの階層に挑戦。奥ほど強敵が待つ","敵HPが0になったらリタイアでクリア"};
+        static readonly string[] StageLandscapes={"UI/HomeScreen/Courtyard","UI/SunnyRuins","UI/SpiritGrove"};
         public void OpenQuestCategory(QuestCategory category)
         { SelectedCategory=category;Navigate(HubPage.QuestList); }
         public void OpenQuest(string id)
         { SelectedQuestId=id;Navigate(HubPage.QuestDetail); }
         void QuestMenu()
         {
-            var board = skin.Image(content, "QuestMenuBoard", Resources.Load<Sprite>("UI/QuestMenuBoard"),
+            var board = skin.Image(content, "QuestMenuBoard", Resources.Load<Sprite>("UI/QuestMenuAdventure"),
                 -32, -30, 720, 1026, Color.white).rectTransform;
-            QuestCategoryButton(board, QuestCategory.Main, new Rect(290, 362, 378, 501));
-            QuestCategoryButton(board, QuestCategory.Showdown, new Rect(36, 385, 241, 339));
-            QuestCategoryButton(board, QuestCategory.Challenge, new Rect(683, 385, 242, 339));
-            QuestCategoryButton(board, QuestCategory.Materials, new Rect(36, 747, 241, 382));
-            QuestCategoryButton(board, QuestCategory.Event, new Rect(290, 880, 378, 249));
-            QuestCategoryButton(board, QuestCategory.Practice, new Rect(683, 747, 242, 382));
+            QuestCategoryButton(board, QuestCategory.Main, new Rect(328, 354, 458, 594));
+            QuestCategoryButton(board, QuestCategory.Showdown, new Rect(33, 389, 289, 430));
+            QuestCategoryButton(board, QuestCategory.Challenge, new Rect(794, 389, 289, 430));
+            QuestCategoryButton(board, QuestCategory.Materials, new Rect(33, 834, 289, 431));
+            QuestCategoryButton(board, QuestCategory.Event, new Rect(328, 962, 458, 303));
+            QuestCategoryButton(board, QuestCategory.Practice, new Rect(794, 834, 289, 431));
 
             var featured = session.Config.quests.quests.Where(q => q.banner != null && session.QuestAvailable(q.id, out _))
                 .OrderByDescending(q => q.category == QuestCategory.Event || q.category == QuestCategory.Showdown)
                 .FirstOrDefault();
             if (featured != null)
             {
-                var banner = QuestMenuImage(board, "Button_QuestFeatured", featured.banner, new Rect(58, 65, 843, 245));
+                var banner = QuestMenuImage(board, "Button_QuestFeatured", featured.banner, new Rect(76, 83, 964, 217));
                 banner.preserveAspect = true;
                 ChromeButton(banner, () => OpenQuest(featured.id));
             }
+            else
+            {
+                var title = SpiritText(board, "スピリットバトル", 65, 879, 590, 68, 43);
+                title.fontStyle = TMPro.FontStyles.Bold;
+                title.color = new Color32(102, 30, 19, 255);
+                SpiritText(board, "挑戦するクエストを選ぼう", 65, 831, 590, 43, 25);
+            }
         }
 
-        // The card and banner bounds are measured from the top-left of the 960 x 1292 menu artwork.
+        // Card and banner bounds use the top-left of the 1117 x 1409 generated artwork.
         Image QuestMenuImage(RectTransform board, string name, Sprite sprite, Rect bounds)
         {
             var image = skin.Image(board, name, sprite, 0, 0, 0, 0, Color.white);
             var rect = image.rectTransform;
-            rect.anchorMin = new Vector2(bounds.xMin / 960f, 1 - bounds.yMax / 1292f);
-            rect.anchorMax = new Vector2(bounds.xMax / 960f, 1 - bounds.yMin / 1292f);
+            rect.anchorMin = new Vector2(bounds.xMin / 1117f, 1 - bounds.yMax / 1409f);
+            rect.anchorMax = new Vector2(bounds.xMax / 1117f, 1 - bounds.yMin / 1409f);
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             return image;
         }
@@ -62,22 +69,85 @@ namespace Ohajiki
         }
         void QuestList()
         {
-            Heading(QuestCatalog.CategoryName(SelectedCategory),QuestDescriptions[(int)SelectedCategory]);
-            var list=ui.Scroll(content,0,100,656,700);
+            Heading(QuestCatalog.CategoryName(SelectedCategory));
+            var list=ui.Scroll(content,0,130,656,716);
             var entries=session.Config.quests.quests.Where(q=>q.category==SelectedCategory).OrderBy(q=>q.order).ThenBy(q=>q.difficulty);
             foreach(var group in entries.GroupBy(q=>SelectedCategory==QuestCategory.Showdown?q.groupId:q.id))
             {
-                var q=group.FirstOrDefault(v=>session.QuestAvailable(v.id,out _))??group.First();bool available=session.QuestAvailable(q.id,out string reason);
-                var row=ui.Row(list,155);
-                var card=ui.Button(row,"",0,0,640,155,()=>OpenQuest(q.id),available).transform;
-                ui.Label(card,q.title,22,100,586,40,27);
-                string status=SelectedCategory==QuestCategory.Showdown?"易・普通・難　/　スピリター獲得":
-                    $"エネルギー {q.energyCost}　EXP {q.experience}"+(!q.useMasterRewards?$"　メダル {q.medals}":"");
-                ui.Label(card,status,22,60,586,34,19,HubWidgets.Muted);
-                ui.Label(card,available?(session.IsCleared(q.id)?"CLEAR　もう一度挑戦　→":"挑戦する　→"):reason,22,12,586,40,18,
-                    available?HubWidgets.Accent:HubWidgets.Muted);
+                var q=group.FirstOrDefault(v=>session.QuestAvailable(v.id,out _))??group.First();
+                DrawQuestRow(list,q);
             }
-            ui.Button(content,"種類選択へ",0,12,656,68,()=>Navigate(HubPage.Quests));
+            SpiritButton(content,"種類選択へ",168,40,320,68,()=>Navigate(HubPage.Quests));
+        }
+
+        void DrawQuestRow(RectTransform list,QuestDefinition quest)
+        {
+            const float height=176;
+            bool available=session.QuestAvailable(quest.id,out string reason);
+            bool cleared=session.IsCleared(quest.id);
+            var row=ui.Row(list,height);
+            var card=SpiritPlate(row,"Button_Quest_"+quest.id,4,1,640,height-2,
+                available&&!cleared?SpiritMenuPlate.Face.Panel:SpiritMenuPlate.Face.Card);
+            BindSpiritButton(card,()=>OpenQuest(quest.id),available);
+
+            string title=quest.title;
+            string number="";
+            int space=title.IndexOfAny(new[]{' ','　'});
+            if(space>0 && char.IsDigit(title[0]) && title.Substring(0,space).Contains("-"))
+            {
+                number=title.Substring(0,space);
+                title=title.Substring(space+1).TrimStart();
+            }
+            var thumbnail=ui.Rect(card,"StageArt",14,15,128,144);
+            thumbnail.gameObject.AddComponent<RectMask2D>();
+            Color tint=available?Color.white:new Color(.72f,.72f,.68f);
+            if(quest.banner)
+            {
+                float badgeHeight=number.Length>0?39:0;
+                var art=skin.Image(thumbnail,"Stage banner",quest.banner,0,badgeHeight,128,144-badgeHeight,tint);
+                art.preserveAspect=true;
+            }
+            else
+            {
+                int index=(Mathf.Max(1,quest.order)-1)%StageLandscapes.Length;
+                var scene=Resources.Load<Sprite>(StageLandscapes[index]);
+                if(scene)
+                {
+                    Vector2 size=scene.rect.size;
+                    size*=Mathf.Max(128/size.x,144/size.y);
+                    skin.Image(thumbnail,"Stage landscape",scene,(128-size.x)*.5f,(144-size.y)*.5f,size.x,size.y,tint);
+                }
+            }
+            if(number.Length>0)
+            {
+                skin.Image(thumbnail,"Stage number band",null,0,0,128,39,new Color32(82,34,21,233));
+                var stamp=SpiritText(thumbnail,number,2,1,124,37,27);
+                stamp.color=Color.white;
+            }
+            SpiritText(card,title,158,110,460,53,32,false);
+            bool grouped=quest.category==QuestCategory.Showdown;
+            string status=grouped?"易・普通・難　/　スピリター獲得":
+                $"エネルギー {quest.energyCost}　　EXP {quest.experience}"+(!quest.useMasterRewards?$"　メダル {quest.medals}":"");
+            if(!grouped)ChromeArt(card,"Energy",158,75,21,27);
+            var info=SpiritText(card,status,grouped?158:183,71,grouped?460:435,35,21,false);
+            info.color=HubWidgets.Muted;
+            skin.Image(card,"Divider",null,158,65,458,1,new Color32(191,166,117,255));
+            if(cleared)
+            {
+                var clear=SpiritText(card,"CLEAR",158,14,92,39,18,false);
+                clear.color=new Color32(62,104,48,255);
+            }
+            if(available && !cleared)
+            {
+                var call=SpiritPlate(card,"Challenge",424,10,190,47,SpiritMenuPlate.Face.Button);
+                SpiritText(call,"挑戦する　›",3,2,184,44,23);
+            }
+            else
+            {
+                var action=SpiritText(card,available?"もう一度挑戦　›":reason,cleared?253:158,9,cleared?364:459,49,22,false);
+                action.alignment=TMPro.TextAlignmentOptions.MidlineRight;
+                action.color=available?new Color32(111,34,28,255):HubWidgets.Muted;
+            }
         }
         void QuestDetail()
         {
@@ -94,14 +164,20 @@ namespace Ohajiki
                         q.id==id?HubWidgets.Accent:HubWidgets.PanelColor);
                 }
             }
-            else ui.Label(content,q.description,22,720,612,88,22,HubWidgets.Muted);
-            var card=ui.Panel(content,"Quest summary",12,285,632,420,HubWidgets.PanelColor);
-            string enemyLevels=q.preserveEnemyLevels&&q.enemyDeck!=null?
+            else if(!string.IsNullOrWhiteSpace(q.description))
+            {
+                var description=SpiritPanel(content,"StageDescription",12,713,632,84,true);
+                SpiritText(description,q.description,15,5,602,74,22,false);
+            }
+            var card=SpiritPanel(content,"Quest summary",12,265,632,430);
+            string enemyLevels=q.preserveEnemyLevels&&q.enemyDeck!=null&&q.enemyDeck.Length>0?
                 (q.enemyDeck.Min(s=>s.level)==q.enemyDeck.Max(s=>s.level)?q.enemyDeck[0].level.ToString():
                     q.enemyDeck.Min(s=>s.level)+"〜"+q.enemyDeck.Max(s=>s.level)):q.enemyLevel.ToString();
-            ui.Label(card,$"{q.DifficultyLabel}　敵の主属性：{elementNames[(int)q.enemyElement]}　Lv{enemyLevels}",22,355,q.enemyPortrait!=null?500:588,50,25);
+            SpiritText(card,$"{q.DifficultyLabel}　敵の主属性：{elementNames[(int)q.enemyElement]}　Lv{enemyLevels}".TrimStart(),22,355,q.enemyPortrait!=null?500:588,50,25,false);
             if(q.useEnemyPortrait)ui.Portrait(card,q.enemyPortrait,526,350,66,66);
-            ui.Label(card,$"消費エネルギー {q.energyCost}　（現在 {session.Energy}/{session.MaximumEnergy}）",22,300,588,48,24);
+            ChromeArt(card,"Energy",25,312,23,30);
+            SpiritText(card,$"消費エネルギー {q.energyCost}　（現在 {session.Energy}/{session.MaximumEnergy}）",53,299,557,48,23,false);
+            skin.Image(card,"Divider",null,24,293,584,1,new Color32(191,166,117,255));
             string reward=$"クリア報酬\nEXP {q.experience}　メダル {q.medals:N0}";
             if(q.materialCount>0)reward+=$"\n{elementNames[q.materialType]}パワー ×{q.materialCount}";
             if(q.eventPoints>0)reward+=$"\nイベントポイント {q.eventPoints}";
@@ -121,14 +197,19 @@ namespace Ohajiki
                 if(q.firstClearGems>0)reward+=$"\n初回：宝石 {q.firstClearGems}"+(session.IsCleared(q.id)?"（獲得済み）":"");
                 if(q.firstClearSpirit)reward+="\n初回スピリター1体確定（重複なし）";
             }
-            ui.Label(card,reward,22,18,588,272,22);
-            ui.Label(content,$"マイデッキ {session.ActiveDeck+1}　HP {session.DeckHp:N0}",22,220,612,52,25,null,true);
-            if(q.IsPractice)ui.Label(content,"HP0後も練習可能。リタイアでクリア。",0,170,656,42,19,HubWidgets.Muted,true);
-            else ui.Label(content,"敵・報酬の数値は調整中です",0,170,656,42,18,HubWidgets.Muted,true);
+            if(q.IsPractice)reward+="\nクリア条件：敵HPが0になった後にリタイア";
+            var rewardList=ui.Scroll(card,20,13,592,270);
+            var rewardRow=ui.Row(rewardList,0);
+            var rewardLabel=ui.Label(rewardRow,reward,3,0,576,270,22);
+            float rewardHeight=Mathf.Max(256,rewardLabel.GetPreferredValues(reward,576,Mathf.Infinity).y+12);
+            rewardRow.GetComponent<LayoutElement>().preferredHeight=rewardHeight;
+            rewardLabel.rectTransform.sizeDelta=new Vector2(576,rewardHeight);
+            var deckInfo=SpiritPanel(content,"Departure deck",32,141,592,102,true);
+            SpiritText(deckInfo,$"マイデッキ {session.ActiveDeck+1}　HP {session.DeckHp:N0}",12,2,568,98,25);
             bool open=session.QuestAvailable(q.id,out string reason);
-            ui.Button(content,"戻る",0,65,190,78,()=>OpenQuestCategory(q.category));
-            ui.Button(content,"出撃する",208,65,448,78,()=>RequestQuest(q.id),open,HubWidgets.Accent);
-            if(!open)Message(reason);
+            SpiritButton(content,"戻る",12,38,188,76,()=>OpenQuestCategory(q.category));
+            SpiritButton(content,"出撃する",213,38,431,76,()=>RequestQuest(q.id),open,29);
+            if(!open)SpiritText(content,reason,12,0,632,42,20);
         }
         public void RequestQuest(string id)
         {

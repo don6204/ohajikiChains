@@ -10,6 +10,7 @@ namespace Ohajiki
     public sealed class SpiritDefinition : ScriptableObject
     {
         public string masterId;
+        public int catalogNumber;
         public string displayName;
         [TextArea] public string description;
         public Sprite portrait;
@@ -26,6 +27,8 @@ namespace Ohajiki
         [Min(1)] public float baseSpeed = 1250;
         [Min(0)] public float speedPerLevel = 8;
         public string skillName = "スピリットバースト";
+        [TextArea] public string normalDescription, actionDescription;
+        public string actionName, actionCondition;
         public Skill skill;
         [Tooltip("効果Lvごとの値。割合系は0〜1。具体的な数値は仮データ")]
         public float[] skillPower = { 100, 145, 190, 235, 280 };

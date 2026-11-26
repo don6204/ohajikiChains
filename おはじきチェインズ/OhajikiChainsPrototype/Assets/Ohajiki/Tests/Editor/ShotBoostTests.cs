@@ -12,7 +12,7 @@ namespace Ohajiki.Tests
             var spirit=ScriptableObject.CreateInstance<SpiritDefinition>();
             try
             {
-                tuning.deceleration=0;tuning.maximumShotSeconds=30;spirit.baseSpeed=600;
+                tuning.deceleration=1;spirit.baseSpeed=600;
                 var sim=new ShotSimulation(tuning);
                 foreach(var charge in sim.Charges)charge.Active=false;
                 sim.Prepare(enemy,312);

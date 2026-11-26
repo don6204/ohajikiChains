@@ -20,6 +20,8 @@ namespace Ohajiki
             public Vector2 Velocity { get; internal set; }
             public bool Active { get; internal set; }
             public bool IsClone { get; internal set; }
+            internal int WarpCount { get; private set; }
+            internal void WarpTo(Vector2 target){Position=target;WarpCount++;}
             internal bool EnteredField;
             internal float AttackMultiplier = 1;
         }
@@ -50,6 +52,9 @@ namespace Ohajiki
         public Rect FieldCenterBounds { get; }
         public event Action<int, bool> CollectedCharge;
         public event Action<int, SpecialCharge> SpecialTriggered;
+        public event Action<Vector2> Warped;
+        // Ball center at contact, followed by the inward wall normal.
+        public event Action<Vector2,Vector2> WallHit;
         public event Action AllCleared;
         // Owner side and raw damage. The battle owns HP and mitigation.
         public event Action<bool, int> TrapTriggered;
@@ -69,14 +74,16 @@ namespace Ohajiki
         bool actionSplitUsed;
         Vector2 playerLaunchPosition, enemyLaunchPosition;
 
-        public ShotSimulation(BattleTuning tuning)
+        public ShotSimulation(BattleTuning tuning) : this(tuning, new System.Random(tuning.seed)) { }
+
+        public ShotSimulation(BattleTuning tuning, System.Random boardRandom)
         {
             this.tuning = tuning;
             FieldCenterBounds = BattleBoardGeometry.FieldBounds(tuning.launchInset, tuning.shotRadius);
             fieldEntryBounds = BattleBoardGeometry.FieldBounds(tuning.launchInset, -tuning.shotRadius);
             float r = tuning.shotRadius;
             launchAreaBounds = Rect.MinMaxRect(r, r, Width - r, Height - r);
-            random = new System.Random(tuning.seed);
+            random = boardRandom ?? throw new ArgumentNullException(nameof(boardRandom));
             playerLaunchPosition = new Vector2(Width / 2, Height * tuning.launchInset);
             enemyLaunchPosition = new Vector2(Width / 2, Height * (1 - tuning.launchInset));
             projectileView = projectiles.AsReadOnly();
@@ -178,8 +185,6 @@ namespace Ohajiki
                 foreach (var projectile in projectiles)
                     if (projectile.Active) fastest = Mathf.Max(fastest, projectile.Velocity.magnitude);
                 float step = Mathf.Min(remaining, Mathf.Max(.001f, tuning.shotRadius) * .4f / fastest);
-                float shotTimeLeft = tuning.maximumShotSeconds - elapsed;
-                if (shotTimeLeft > .000001f) step = Mathf.Min(step, shotTimeLeft);
                 int flyingAtStart = rockets.Count;
                 if (flyingAtStart > 0) step = Mathf.Min(step, RocketCellSeconds / 4);
                 elapsed += step;
@@ -190,7 +195,6 @@ namespace Ohajiki
                 if (!Moving) return;
                 AdvanceRockets(flyingAtStart, step);
                 if (!Moving) return;
-                if (elapsed >= tuning.maximumShotSeconds - .000001f) StopProjectiles();
                 bool anyActive = false;
                 foreach (var projectile in projectiles) anyActive |= projectile.Active;
                 if (!anyActive && rockets.Count == 0) FinishShot();
@@ -228,11 +232,8 @@ namespace Ohajiki
             }
             CheckTraps(projectile);
             projectile.Velocity = Vector2.MoveTowards(projectile.Velocity, Vector2.zero, tuning.deceleration * dt);
-            if (projectile.Velocity.magnitude < tuning.stopSpeed)
-            {
-                projectile.Velocity = Vector2.zero;
+            if (projectile.Velocity.sqrMagnitude == 0f)
                 projectile.Active = false;
-            }
         }
         void MoveWithinWalls(Projectile projectile, float dt)
         {
@@ -252,6 +253,8 @@ namespace Ohajiki
             if (position.x > bounds.xMax) { position.x = bounds.xMax; velocity.x = -Mathf.Abs(velocity.x); }
             if (position.y < bounds.yMin) { position.y = bounds.yMin; velocity.y = Mathf.Abs(velocity.y); }
             if (position.y > bounds.yMax) { position.y = bounds.yMax; velocity.y = -Mathf.Abs(velocity.y); }
+            if(velocity.x!=projectile.Velocity.x)WallHit?.Invoke(position,Vector2.right*Mathf.Sign(velocity.x));
+            if(velocity.y!=projectile.Velocity.y)WallHit?.Invoke(position,Vector2.up*Mathf.Sign(velocity.y));
             projectile.Position = position;
             projectile.Velocity = velocity;
         }
@@ -291,7 +294,8 @@ namespace Ohajiki
                         target.x = Mathf.Clamp(target.x, FieldCenterBounds.xMin, FieldCenterBounds.xMax);
                         target.y = Mathf.Clamp(target.y, FieldCenterBounds.yMin, FieldCenterBounds.yMax);
                     }
-                    projectile.Position = target;
+                    projectile.WarpTo(target);
+                    Warped?.Invoke(target);
                     break;
             }
             if (charge.Special != SpecialCharge.None) SpecialTriggered?.Invoke(index, charge.Special);
@@ -361,10 +365,6 @@ namespace Ohajiki
             Moving = false;
             allClearAt = -1;
             rockets.Clear();
-            StopProjectiles();
-        }
-        void StopProjectiles()
-        {
             foreach (var projectile in projectiles)
             {
                 projectile.Active = false;

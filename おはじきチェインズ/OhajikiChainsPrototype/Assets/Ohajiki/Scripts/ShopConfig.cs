@@ -7,7 +7,7 @@ namespace Ohajiki
 {
     public enum ShopCategory { Items, Medals, GemsExchange, Event, Packs, GemsPurchase, Premium }
     public enum ShopCurrency { Medals, Gems, ShiningStones, EventPoints, SimulatedYen }
-    public enum ShopRewardKind { Medals, Gems, FirePower, WaterPower, WoodPower, AllPower, ShiningStones, EventPoints }
+    public enum ShopRewardKind { Medals, Gems, FirePower, WaterPower, WoodPower, AllPower, ShiningStones, EventPoints, PaidGems }
     public enum ShopLimitPeriod { None, Session, Daily, Monthly }
 
     [Serializable] public sealed class ShopReward

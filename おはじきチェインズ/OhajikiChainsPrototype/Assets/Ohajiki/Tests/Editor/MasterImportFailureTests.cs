@@ -64,13 +64,15 @@ namespace Ohajiki.Tests
         }
         [TestCase("NPCデッキ","sp_id","MISSING_SPIRIT_REFERENCE","参照先")]
         [TestCase("スピリター","hp",null,"必須値")]
+        [TestCase("スピリター","sp_tex_id","MissingPortraitForImportTest","テクスチャが見つかりません")]
         public void InvalidInputRejectsTheStageWithoutChangingAnySourceOrPublishedData(string sheet,string field,string replacement,string reason)
         {
             string source=MasterDataImporter.DefaultPath;
             var filesBefore=FileHashes(source);var objectsBefore=PrototypeState();
             var row=MasterWorkbook.Read(source).Index(sheet).Values.OrderBy(r=>r.Number).First();
             string column=row.Columns[field],address=column+row.Number;
-            temporary=Path.Combine(Path.GetTempPath(),"ohajiki-master-reject-"+Guid.NewGuid().ToString("N")+".xlsx");
+            // Keep references to the same sibling Texture directory when testing a damaged copy.
+            temporary=Path.Combine(Path.GetDirectoryName(source),"ohajiki-master-reject-"+Guid.NewGuid().ToString("N")+".xlsx");
             File.Copy(source,temporary);
             ChangeCopyCell(sheet,address,replacement);
             string temporaryHash=MasterDataImporter.Hash(temporary);

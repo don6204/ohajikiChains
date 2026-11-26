@@ -36,6 +36,17 @@ namespace Ohajiki.Tests
             var book=MasterWorkbook.Read(path);Assert.AreEqual(1,book.Table("テスト").Count);
             Assert.AreEqual("採用",book.Table("テスト")[0].Get("name"));
         }
+        [TestCase(@"一\二", "一\n二")]
+        [TestCase("一￥二¥三", "一\n二\n三")]
+        [TestCase(@"一\\二", "一\n\n二")]
+        [TestCase(@"一\\\n二", @"一\n二")]
+        [TestCase(@"\\\\", "\\\n")]
+        [TestCase("\n一\n二\n", "\n一\n二\n")]
+        [TestCase(null, null)]
+        public void DisplayTextDecodesMasterCellMarkersOnce(string cell, string expected)
+        {
+            Assert.AreEqual(expected, MasterDataImporter.DisplayText(cell));
+        }
         [Test] public void SharedRichTextExcludesJapanesePhonetics()
         {
             string path=Workbook(Header+"<row r=\"4\">"+Text("B4","id")+"<c r=\"C4\" t=\"s\"><v>0</v></c></row>",
@@ -75,9 +86,8 @@ namespace Ohajiki.Tests
             string oldName=original.catalog[0].displayName;var oldPortrait=original.catalog[0].portrait;
             using(var stage=MasterDataImporter.Prepare(source))
             {
-                var d=stage.Data;Assert.AreEqual(24,d.home.catalog.Length);Assert.AreEqual(25,d.npcs.Length);
+                var d=stage.Data;Assert.AreEqual(25,d.home.catalog.Length);Assert.AreEqual(25,d.npcs.Length);
                 Assert.AreEqual(25,d.home.quests.quests.Length);Assert.AreEqual(4,d.home.banners.Length);
-                Assert.IsTrue(d.home.catalog.All(s=>s.portrait==null));
                 CollectionAssert.AreEqual(new[]{100f,120f,140f,160f,180f},d.home.catalog[0].skillPower);
                 CollectionAssert.AreEqual(new[]{.9f,1.1f,1.3f,1.5f,1.7f},d.home.catalog[8].skillPower);
                 Assert.IsTrue(d.home.catalog[7].IsValid);Assert.AreEqual(0,d.home.catalog[7].Power(5));
@@ -90,8 +100,37 @@ namespace Ohajiki.Tests
                 float growth=workbook.Table("定数").Single(r=>r.Required("id")=="BattleTuning.contactAttackFactor").Float("value_float",0);
                 Assert.AreEqual(growth,d.battle.contactAttackFactor,"contact growth follows the current master value");
                 var sourceSpirits=workbook.Index("スピリター");
+                var textures=workbook.Index("テクスチャ");
+                Assert.AreEqual(99999999999L,d.items.Single(item=>item.id=="ITEM0000_0008").maximum);
+                foreach(var row in workbook.Table("チャージボール種類"))
+                {
+                    var kind=workbook.Index("チャージボール")[row.Required("exc_id")];
+                    int index=BattleTuning.ChargeSpriteIndex((SpecialCharge)(kind.Int("number")-1),(Element)row.Int("type"));
+                    var reference=textures[row.Required("cb_tex_id")];
+                    Assert.AreEqual(Path.GetFileNameWithoutExtension(reference.Required("tex_pass")),d.battle.chargeSprites[index].name);
+                }
                 foreach(var spirit in d.home.catalog)
-                    Assert.AreEqual(sourceSpirits[spirit.masterId].Int("atk",0),spirit.baseAttack,"attack imported for "+spirit.masterId);
+                {
+                    var row=sourceSpirits[spirit.masterId];
+                    Assert.AreEqual(MasterDataImporter.DisplayText(row.Get("description")),spirit.description,spirit.masterId);
+                    Assert.AreEqual(row.Int("number",1),spirit.catalogNumber,spirit.masterId);
+                    Assert.AreEqual(row.Int("atk",0),spirit.baseAttack,"attack imported for "+spirit.masterId);
+                    string reference=row.Get(row.Columns.ContainsKey("sp_tex_id")?"sp_tex_id":"tex_id");
+                    if(reference!=null && textures.TryGetValue(reference,out var texture))
+                        reference=texture.Bool("is_frg")?texture.Required("tex_pass"):null;
+                    if(reference==null)
+                    {
+                        Assert.IsNull(spirit.portrait,"empty portrait for "+spirit.masterId);
+                        continue;
+                    }
+                    Assert.IsNotNull(spirit.portrait,"registered portrait for "+spirit.masterId);
+                    if(reference.StartsWith("Assets/",StringComparison.Ordinal)||Guid.TryParseExact(reference,"N",out _))
+                    {
+                        string assetPath=reference.StartsWith("Assets/",StringComparison.Ordinal)?reference:AssetDatabase.GUIDToAssetPath(reference);
+                        Assert.AreSame(AssetDatabase.LoadAssetAtPath<UnityEngine.Sprite>(assetPath),spirit.portrait,spirit.masterId);
+                    }
+                    else Assert.AreEqual(Path.GetFileNameWithoutExtension(reference),spirit.portrait.name,spirit.masterId);
+                }
                 Assert.AreEqual(500,d.battle.damageSizeStep);Assert.AreEqual(.1f,d.battle.damageSizeIncrement);Assert.AreEqual(1.5f,d.battle.damageSizeMaximum);
                 Assert.IsTrue(d.home.quests.quests.All(q=>q.useMasterRewards));
                 Assert.AreEqual(120,d.home.quests.Find("QUEST0000_0000_LV0").experience);
