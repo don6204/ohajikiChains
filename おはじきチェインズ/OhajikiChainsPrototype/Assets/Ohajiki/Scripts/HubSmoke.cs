@@ -503,13 +503,17 @@ namespace Ohajiki
                 yield return PointerClick(tab);
                 var controls=app.Hub.GetComponentsInChildren<Button>();
                 Require(controls.Single(b=>b.name=="Button_"+tab).GetComponent<SpiritMenuPlate>().face==SpiritMenuPlate.Face.Amber,"selected mission tab "+tab);
-                Require(!controls.Single(b=>b.name=="Button_受け取る").interactable &&
-                    !controls.Single(b=>b.name=="Button_まとめて受け取る").interactable,"empty missions disable claims");
+                var missions=app.Session.VisibleMissions(tab=="通常"?1:tab=="イベント"?2:0);
+                Require(controls.Single(b=>b.name=="Button_まとめて受け取る").interactable==missions.Any(m=>m.CanClaim),"bulk claim matches available rewards");
+                Require(controls.Count(b=>missions.Any(m=>b.name=="Button_"+m.Definition.id))==missions.Count,"published mission rows");
             }
             yield return Capture("01-missions");
             Click("戻る"); Require(app.Hub.Page==HubPage.Home,"return home from missions");
             yield return VerifyHeaderInput();
             yield return PointerClick("設定");Require(hub.Page==HubPage.Settings,"settings opens");
+            Click("データ引継ぎ");
+            Require(hub.HasModal && hub.GetComponentsInChildren<Button>().Any(b=>b.name=="Button_Apple ID 連携" && !b.IsInteractable()),"settings opens the title backup card");
+            Click("閉じる");
             yield return Capture("01a-settings");
             yield return VerifyHeaderInput();
             yield return PointerClick("戦友");
@@ -580,6 +584,28 @@ namespace Ohajiki
             yield return null;
             VerifyLandingDeck();
             yield return PointerClick("図鑑");Require(hub.HasModal,"open catalog from spirit menu");
+            int[] CatalogIds()=>hub.GetComponentsInChildren<Button>().Where(b=>b.name.StartsWith("Button_CatalogSpirit_",StringComparison.Ordinal))
+                .Select(b=>int.Parse(b.name.Substring("Button_CatalogSpirit_".Length))).ToArray();
+            var allCatalog=Enumerable.Range(0,session.Config.catalog.Length).OrderBy(i=>session.Config.catalog[i].catalogNumber).ToArray();
+            Require(CatalogIds().SequenceEqual(allCatalog),"catalog is ordered by master spirit number");
+            var grayscaleShader=Resources.Load<Shader>("UI/CatalogGrayscale");
+            Require(grayscaleShader && grayscaleShader.isSupported,"built player contains the catalog grayscale shader");
+            foreach(var card in hub.GetComponentsInChildren<Button>().Where(b=>b.name.StartsWith("Button_CatalogSpirit_",StringComparison.Ordinal)))
+            {
+                int cardId=int.Parse(card.name.Substring("Button_CatalogSpirit_".Length));
+                var art=card.transform.Find("Portrait");
+                if(art)Require((art.GetComponent<Image>().material.shader==grayscaleShader)==(session.Copies(cardId)==0),
+                    "only unowned catalog portraits are grayscale");
+            }
+            var catalogInput=hub.GetComponentInChildren<TMP_InputField>();
+            string query=session.Config.catalog[allCatalog[0]].displayName.Substring(0,1);
+            catalogInput.text=query;
+            Require(CatalogIds().SequenceEqual(allCatalog.Where(i=>session.Config.catalog[i].displayName.Contains(query))),"catalog partial name search");
+            Click("フィルター");Click("火");Click("★1");Click("決定");
+            Require(CatalogIds().SequenceEqual(allCatalog.Where(i=>session.Config.catalog[i].displayName.Contains(query) &&
+                session.Config.catalog[i].element==Element.Fire && session.Config.catalog[i].rarity==1)),"catalog combines search, element and rarity");
+            Click("フィルター");Click("条件をリセット");Click("決定");
+            hub.GetComponentInChildren<TMP_InputField>().text="";
             var catalogScroll=hub.GetComponentInChildren<ScrollRect>();
             Canvas.ForceUpdateCanvases();
             catalogScroll.verticalNormalizedPosition=0;

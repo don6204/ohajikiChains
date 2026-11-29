@@ -17,6 +17,8 @@ namespace Ohajiki
         public Sprite Plate,Border,Ball,Glow,Star,Shard,Burst,Fade;
         [SerializeField, UnityEngine.Serialization.FormerlySerializedAs("Ring")] Sprite ring;
         public Sprite Ring => ring != null ? ring : (ring = Make(3,128));
+        Sprite selectionRing;
+        public Sprite SelectionRing => selectionRing != null ? selectionRing : (selectionRing = Make(11,128));
         Sprite damageBurst;
         public Sprite DamageBurst => damageBurst!=null ? damageBurst : (damageBurst=MakeDamageBurst());
         Sprite flatPlate,circle;
@@ -69,6 +71,15 @@ namespace Ohajiki
                 }
                 if(kind==8)a=(py+1)*.5f;
                 if(kind==10)a=Mathf.Clamp01((.99f-r)*size*.5f);
+                if(kind==11)
+                {
+                    // A bright band with an amber outer edge stays legible over both the orb and the sand.
+                    const float innerRadius=.80f, outerRadius=.99f;
+                    float pixelsPerRadius=size*.5f;
+                    a=Mathf.Clamp01(Mathf.Min(r-innerRadius,outerRadius-r)*pixelsPerRadius);
+                    color=Color.Lerp(new Color32(255,246,153,255),new Color32(171,90,13,255),
+                        Mathf.SmoothStep(0,1,Mathf.InverseLerp(.93f,.96f,r)));
+                }
                 pixels[y*size+x]=new Color(color.r*v,color.g*v,color.b*v,a);
             }
             texture.SetPixels(pixels);texture.Apply(false,true);textures.Add(texture);

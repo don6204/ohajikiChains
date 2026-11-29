@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -18,7 +19,10 @@ namespace Ohajiki
             SettingButton(list,"戦友",ShowFriends);
             SettingButton(list,"お知らせ",ShowNews);
             SettingButton(list,"図鑑",ShowCatalog);
-            SettingButton(list,"データ引継ぎ",null);
+            SettingButton(list,"データ引継ぎ",()=>{
+                OpenModal("BackupLink",new Color(0,0,0,.65f));
+                ui.BackupCard(modal,CloseModal);
+            });
             SettingButton(list,"お問い合わせ",null);
             SettingButton(list,"ご意見・ご要望",()=>Application.OpenURL("https://forms.cloud.microsoft/r/Upav9XGGnC"));
             SettingButton(list,"公式サイト",null);
@@ -91,7 +95,12 @@ namespace Ohajiki
             ui.Button(modal,"初期化を再試行",120,180,480,72,()=>{CloseModal();ResetRequested?.Invoke();});
             ModalBack();
         }
-        void ShowNews()=>ShowInformation("お知らせ","新しいお知らせはありません。");
+        void ShowNews()
+        {
+            var featured=session.FeaturedEvent();
+            ShowInformation("お知らせ",featured==null?"新しいお知らせはありません。":
+                (featured.title+"\n"+featured.description).TrimEnd());
+        }
         void ShowHelp()=>ShowInformation("遊び方",
             "手札と発射位置を選び、飛ばしたい方向へスワイプ。\n同属性のチャージボールでスキルLv上昇。\n手札長押しでスキルを確認できます。\n\n"+
             "接触ごとに通常攻撃の威力を加算し、\nダメージUIの着弾時にHPへまとめて反映します。\n\n"+
@@ -174,16 +183,16 @@ namespace Ohajiki
             if(slot>0 && !fromHome)ui.Button(modal,"この枠を未設定にする",100,168,520,64,()=>{session.SetFavorite(slot,-1);ShowProfile();});
             ModalBack(fromHome ? null : (Action)ShowProfile);
         }
-        TMP_InputField CreateSettingsInput(string fieldName)
+        TMP_InputField CreateSettingsInput(string fieldName,float x=64,float y=768,float width=592)
         {
-            var fieldRoot=SpiritPanel(modal,fieldName,64,768,592,86,true);
+            var fieldRoot=SpiritPanel(modal,fieldName,x,y,width,86,true);
             // TMP creates its selection/caret renderer on enable, after the text and viewport are assigned.
             fieldRoot.gameObject.SetActive(false);
             var fieldSurface=fieldRoot.GetComponent<SpiritMenuPlate>();
             fieldSurface.raycastTarget=true;
-            var viewport=ui.Rect(fieldRoot,"TextViewport",16,10,560,66);
+            var viewport=ui.Rect(fieldRoot,"TextViewport",16,10,width-32,66);
             viewport.gameObject.AddComponent<RectMask2D>();
-            var text=ui.Label(viewport,"",0,0,560,66,28);
+            var text=ui.Label(viewport,"",0,0,width-32,66,28);
             // TMP uses the rendered line's ascender and descender for a middle-aligned caret.
             text.alignment=TextAlignmentOptions.Left;
             text.textWrappingMode=TextWrappingModes.PreserveWhitespaceNoWrap;
@@ -302,29 +311,69 @@ namespace Ohajiki
             }
             ModalBack();
         }
-        void ShowCatalog() => ShowCatalog(1f);
-        void ShowCatalog(float position)
+        Material catalogGrayscale;
+        void OnDestroy() { if(catalogGrayscale)Destroy(catalogGrayscale); }
+
+        void ShowCatalog() => ShowCatalog("",-1,0,1f);
+        void ShowCatalog(string query,int element,int rarity,float position)
         {
-            SettingsModal("図鑑","Catalog");var list=ui.Scroll(modal,48,176,624,874);
+            SettingsModal("図鑑","Catalog");
+            var input=CreateSettingsInput("CatalogSearch",48,954,424);
+            var hint=ui.Label(input.textViewport,"名前で検索",0,0,392,66,24,HubWidgets.Muted);
+            input.placeholder=hint;
+            input.SetTextWithoutNotify(query);
+            input.ForceLabelUpdate();
+            var list=ui.Scroll(modal,48,176,624,762);
             var scroll=list.GetComponentInParent<ScrollRect>();
-            for(int i=0;i<session.Config.catalog.Length;i++)
+            ui.Button(modal,"フィルター",486,959,186,76,()=>{
+                float previous=scroll.verticalNormalizedPosition;
+                OpenFilters(element,rarity,(e,r)=>ShowCatalog(query,e,r,1f),()=>ShowCatalog(query,element,rarity,previous));
+            });
+            void Populate(float scrollPosition)
             {
-                int id=i;
-                var spirit=session.Config.catalog[id];var row=ui.Row(list,132);
-                void ViewEntry()
+                Clear(list);
+                var catalog=session.Config.catalog;
+                var ids=Enumerable.Range(0,catalog.Length)
+                    .Where(i=>(element<0 || (int)catalog[i].element==element) && (rarity==0 || catalog[i].rarity==rarity) &&
+                        catalog[i].displayName.IndexOf(query.Trim(),StringComparison.OrdinalIgnoreCase)>=0)
+                    .OrderBy(i=>catalog[i].catalogNumber);
+                RectTransform row=null;
+                int count=0;
+                foreach(int id in ids)
                 {
-                    float position=scroll.verticalNormalizedPosition;
-                    OpenSpiritProfile(id,()=>ShowCatalog(position));
+                    var spirit=catalog[id];
+                    int column=count++%4;
+                    if(column==0)row=ui.Row(list,169);
+                    void ViewEntry()
+                    {
+                        float previous=scroll.verticalNormalizedPosition;
+                        OpenSpiritProfile(id,()=>ShowCatalog(query,element,rarity,previous));
+                    }
+                    var button=ui.Button(row,"",column*154,0,148,169,ViewEntry);
+                    button.name="Button_CatalogSpirit_"+id;
+                    BindSpiritHold(button,ViewEntry);
+                    bool owned=session.Copies(id)>0;
+                    if(spirit.portrait)
+                    {
+                        var image=ui.Portrait(button.transform,spirit.portrait,6,52,136,111);
+                        if(!owned)
+                        {
+                            if(!catalogGrayscale)catalogGrayscale=new Material(Resources.Load<Shader>("UI/CatalogGrayscale"));
+                            image.material=catalogGrayscale;
+                        }
+                    }
+                    var ink=owned?HubWidgets.Ink:Color.gray;
+                    ui.Label(button.transform,"No."+spirit.catalogNumber.ToString("D4"),3,25,142,27,18,ink,true);
+                    var name=ui.Label(button.transform,spirit.displayName,3,2,142,26,18,ink,true);
+                    name.enableAutoSizing=true;name.fontSizeMin=12;name.fontSizeMax=18;
                 }
-                var button=ui.Button(row,"",0,0,606,129,ViewEntry);
-                button.name="Button_CatalogSpirit_"+id;
-                BindSpiritHold(button,ViewEntry);
-                if(spirit.portrait)ui.Portrait(row,spirit.portrait,8,12,94,108);
-                ui.Label(row,spirit.displayName,120,68,470,56,25);
-                ui.Label(row,new string('★',spirit.rarity)+"　"+(session.Copies(i)>0?"取得済み":"未取得"),120,16,470,48,22,HubWidgets.Muted);
+                if(count==0)ui.Label(ui.Row(list,80),"該当するスピリターがいません",0,0,606,80,24,null,true);
+                LayoutRebuilder.ForceRebuildLayoutImmediate(list);
+                scroll.StopMovement();
+                scroll.verticalNormalizedPosition=scrollPosition;
             }
-            LayoutRebuilder.ForceRebuildLayoutImmediate(list);
-            scroll.verticalNormalizedPosition=position;
+            input.onValueChanged.AddListener(value=>{query=value;Populate(1f);});
+            Populate(position);
             ModalBack();
         }
         void ShowLegalNotice(Action back)

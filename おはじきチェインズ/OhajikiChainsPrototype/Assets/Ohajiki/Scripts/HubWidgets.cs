@@ -101,13 +101,23 @@ namespace Ohajiki
             mark.enabled = mark.sprite != null;
         }
 
-        public void Portrait(Transform parent,Sprite sprite,float x,float y,float w,float h)
+        public UnityEngine.UI.Image Portrait(Transform parent,Sprite sprite,float x,float y,float w,float h)
         {
             var box=Rect(parent,"Portrait",x,y,w,h);
             box.pivot=new Vector2(.5f,.5f);
             box.anchoredPosition+=new Vector2(w*.5f,h*.5f);
             var image=box.gameObject.AddComponent<UnityEngine.UI.Image>();
             image.sprite=sprite; image.enabled=sprite!=null; image.preserveAspect=true; image.raycastTarget=false;
+            return image;
+        }
+        public void BackupCard(RectTransform overlay,Action close)
+        {
+            var panel=Panel(overlay,"Backup card",54,(overlay.rect.height-526)*.5f,612,526,SpiritUiSkin.Paper,true);
+            Label(panel,"バックアップ連携",32,414,548,70,35,SpiritUiSkin.Ink,true);
+            Label(panel,"連携機能は準備中です",32,362,548,42,22,SpiritUiSkin.Muted,true);
+            Button(panel,"Apple ID 連携",50,256,512,76,null,false);
+            Button(panel,"Google 連携",50,152,512,76,null,false);
+            Button(panel,"閉じる",155,41,302,72,close,true,SpiritUiSkin.Accent);
         }
         public RectTransform Scroll(Transform parent,float x,float y,float w,float h)
         {

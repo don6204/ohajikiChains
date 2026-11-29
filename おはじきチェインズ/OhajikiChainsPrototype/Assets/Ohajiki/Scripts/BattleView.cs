@@ -23,7 +23,7 @@ namespace Ohajiki
         readonly Color[] colors = { new Color(1, .3f, .08f), new Color(.1f, .65f, 1), new Color(.3f, .82f, .2f), new Color(.73f, .37f, 1) };
         SpiritUiSkin skin;
         BattleTuning tuning;
-        TMP_Text enemyName, enemyStatusText, cutInText, impactText;
+        TMP_Text nextSkillLevel, enemyName, enemyStatusText, cutInText, impactText;
         UnityEngine.UI.Image cutInArt;
         RectTransform detailPanel, energy, cutInPanel;
         UnityEngine.UI.Button[] cardButtons;
@@ -100,6 +100,9 @@ namespace Ohajiki
             Image(Rect("Skill tab", chainPanel, 0, 1, 251, 72), lime);
             var chainTitle = Label(chainPanel, "ノーマルスキル", 7, 42, 122, 30, 15, Color.black);
             chainTitle.fontStyle = FontStyles.Bold;
+            nextSkillLevel = Label(chainPanel, "", 8, 3, 122, 38, 17, HudInk, TextAlignmentOptions.Center);
+            nextSkillLevel.name = "NextSkillLevel";
+            FitHeaderText(nextSkillLevel, 12, 17);
             chainText = Label(chainPanel, "", 116, 1, 145, 70, 54, Color.black, TextAlignmentOptions.Center);
             if (TMP_Settings.defaultFontAsset != null) chainText.font = TMP_Settings.defaultFontAsset;
             chainText.textWrappingMode = TextWrappingModes.NoWrap;
@@ -161,7 +164,7 @@ namespace Ohajiki
             UpdateSimulationVisuals(sim,active);
             projectile.GetComponent<UnityEngine.UI.Image>().color = colors[(int)active.element];
             shotArt.Show(active);
-            RefreshEnemyHeader(state, enemy, paused);
+            RefreshEnemyHeader(state, enemy, phase, paused);
             RefreshHandFooter(deck, state, phase, selected, paused);
             string phaseText = paused ? "一時停止" : PhaseName(phase);
             turnText.text = $"TURN {state.Turn:00} / {phaseText}";
@@ -173,7 +176,11 @@ namespace Ohajiki
             }
             chainVisible = showChain;
             chainPanel.gameObject.SetActive(showChain && (phase==BattlePhase.PlayerShot || phase==BattlePhase.EnemyShot || phase==BattlePhase.Charging));
-            chainText.text = $"LV{BattleRules.EffectLevel(sim.Matched,tuning)}";
+            int level = BattleRules.EffectLevel(sim.Matched,tuning);
+            chainText.text = $"LV{level}";
+            nextSkillLevel.text = level <= tuning.effectThresholds.Length
+                ? $"{elements[(int)active.element]} あと{tuning.effectThresholds[level-1]-sim.Matched}個"
+                : "最大Lv";
         }
         void ShowChargeArt(int index, ShotSimulation.Charge charge)
         {
@@ -321,7 +328,7 @@ namespace Ohajiki
                 var action = detailWidgets.Plate(detailBody,"ActionSkill",12,61,596,131,SpiritMenuPlate.Face.Rose);
                 new SpiritSkillPanel(detailWidgets,normal,299).ShowNormal(spirit);
                 new SpiritSkillPanel(detailWidgets,action,187).ShowAction(spirit);
-                detailWidgets.SpiritText(detailBody,$"接触威力＝攻撃 × (1＋(接触数－1) × {tuning.contactAttackFactor})",14,35,592,24,16);
+                detailWidgets.SpiritText(detailBody,$"1接触の威力＝攻撃力 × 属性相性 × 取得済み攻撃強化 × {tuning.contactAttackFactor}",14,35,592,24,16);
                 detailWidgets.SpiritText(detailBody,"無属性も集計・強化と属性相性を反映して着弾時に適用",14,13,410,23,14);
                 detailWidgets.SpiritText(detailBody,"離すと閉じます",437,13,167,23,16);
             }

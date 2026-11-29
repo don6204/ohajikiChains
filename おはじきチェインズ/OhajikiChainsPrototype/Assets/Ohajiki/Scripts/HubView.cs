@@ -63,6 +63,7 @@ namespace Ohajiki
                 bool calendarChanged=session.Shop!=null && session.Shop.RefreshCalendar();
                 bool missionAccessChanged=Page==HubPage.Missions && displayedMissionPass!=HasMissionPass;
                 if(!HasModal && (calendarChanged || missionAccessChanged))Render();
+                if(!HasModal && Page==HubPage.Home && session.HasPlayerName)ShowAvailableLoginBonus();
             }
         }
         void RefreshNavigation()

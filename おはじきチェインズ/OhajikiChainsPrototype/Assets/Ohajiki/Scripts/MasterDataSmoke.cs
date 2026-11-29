@@ -55,7 +55,7 @@ namespace Ohajiki
             Click(view.transform, "MenuButton");
             Click(menu, "RetryButton");
             Require(app.Battle == null && app.Hub.HasModal && app.Hub.SelectedQuestId == quest.id, "retry opens quest confirmation");
-            Click(app.Hub.transform, "Button_決定");
+            Click(app.Hub.transform, "Button_挑戦する");
             yield return new WaitForSeconds(.3f);
             Require(app.Battle != null && app.Battle.Phase == BattlePhase.Ready, "confirmed retry starts a fresh battle");
             Click(app.Battle.View.transform, "MenuButton");
@@ -64,6 +64,30 @@ namespace Ohajiki
             Require(app.Battle == null && app.Hub.Page == HubPage.QuestList, "retire returns to quest selection");
             Debug.Log("BATTLE MENU PASS: stage title, pause/resume shot, confirmed retry and retirement.");
         }
+        static void VerifyLoginMissions(MasterGameData master)
+        {
+            var date = new DateTimeOffset(2026,11,26,12,0,0,TimeSpan.FromHours(9));
+            var player = new PlayerSession(master.home,master.battle,()=>date);
+            var first = player.VisibleMissions(1);
+            Require(first.Count == 2 && first[0].CanClaim && !first[1].CanClaim,"first login unlocks seven-day goal");
+            long medals = player.Progress.Coins;
+            int gems = player.FreeGems;
+            Require(player.ClaimMissions(1,first[0].Definition.id,out _) && player.Progress.Coins == medals+5000,"single login reward");
+            for (int day=2;day<=50;day++)
+            {
+                date=date.AddDays(1);
+                Require(player.LoginDays==day,"distinct login days");
+            }
+            var rows=player.VisibleMissions(1);
+            Require(rows.Select(s=>s.Definition.target).SequenceEqual(new[]{1,7,30,50}) && rows.Count(s=>s.CanClaim)==3,"all login milestones");
+            Require(player.ClaimMissions(1,null,out _) && player.Progress.Coins==medals+10000 &&
+                player.FreeGems==gems+5000 && player.PaidGems==5000,"bulk reward uses correct wallets");
+            var resumed=new PlayerSession(master.home,master.battle,()=>date);
+            Require(resumed.RestoreSave(BinarySaveCodec.Decode(BinarySaveCodec.Encode(player.CaptureSave())),out _) &&
+                resumed.VisibleMissions(1).All(s=>s.Claimed) && !resumed.ClaimMissions(1,null,out _),"saved missions cannot pay twice");
+            Debug.Log("MISSION REWARDS PASS: four login milestones, single/bulk payout, free/paid wallets and persisted claims.");
+        }
+
         IEnumerator Flow()
         {
             output=Path.GetFullPath(Path.Combine(Application.dataPath,"..","SmokeMaster"));Directory.CreateDirectory(output);
@@ -72,14 +96,15 @@ namespace Ohajiki
             var data=app.Master;Require(data!=null&&data.sourceHash.Length==64,"generated master is loaded");
             Debug.Log("MASTER SNAPSHOT: SHA256 "+data.sourceHash+" / specialChargeProbabilities="+
                 string.Join(",",data.battle.specialChargeProbabilities.Select(p=>p.ToString("R",System.Globalization.CultureInfo.InvariantCulture))));
-            Debug.Log("MASTER ATTACKS: "+string.Join(",",data.home.catalog.Select(s=>s.baseAttack))+" / contactGrowth="+
+            Debug.Log("MASTER ATTACKS: "+string.Join(",",data.home.catalog.Select(s=>s.baseAttack))+" / contactAttackFactor="+
                 data.battle.contactAttackFactor.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
             Require(ReferenceEquals(app.Session.Config,data.home),"session uses imported catalog");
+            VerifyLoginMissions(data);
             Require(data.home.catalog.Length==25&&data.home.quests.quests.Length==25&&data.npcs.Length==25,"master counts survive serialization");
             var added=data.home.catalog.Single(s=>s.masterId=="SP2000_0024");
             Require(added.catalogNumber==25 && added.displayName=="福天神" && added.IsValid && added.baseHp==950 &&
-                added.baseAttack==113 && added.baseSpeed==1250 && added.Power(5)==180,"Fukutenjin's master values survive serialization");
-            Require(data.home.catalog[0].Power(5)==180&&data.home.catalog[8].Power(5)==1.7f,"new skill values survive build");
+                added.baseAttack==113 && added.baseSpeed==76 && added.Power(5)==3000,"Fukutenjin's master values survive serialization");
+            Require(data.home.catalog[0].Power(5)==3000&&data.home.catalog[8].Power(5)==1.7f,"new skill values survive build");
             Require(data.home.catalog.All(s=>s.portrait==null || s.portrait.texture!=null && s.portrait.rect.width>0 && s.portrait.rect.height>0),
                 "registered spirit portraits have renderable textures");
             var byId=data.home.catalog.ToDictionary(s=>s.masterId);
@@ -132,7 +157,18 @@ namespace Ohajiki
             app.Hub.Navigate(HubPage.Gacha);yield return new WaitForSeconds(.2f);yield return Capture("03-gacha",app.Hub.gameObject);
             Require(Math.Abs(GachaRules.Probability(data.home,data.home.banners[0],0)-1.0/24)<1e-9,"master weight distribution");
             Require(app.Session.GachaCost(0,1)==1&&app.Session.GachaCost(0,10)==50,"per-banner imported prices");
-            app.EnterQuest("QUEST0000_0003_LV0");yield return new WaitForSeconds(.4f);
+            const string questId="QUEST0000_0003_LV0";
+            app.Hub.OpenQuest(questId);
+            int energy=app.Session.Energy;
+            Click(app.Hub.transform,"Button_出撃する");
+            Require(app.Hub.HasModal && app.Battle==null && app.Session.Energy==energy,"entry waits for confirmation");
+            yield return Capture("04a-stage-confirmation",app.Hub.gameObject);
+            Click(app.Hub.transform.Find("HomeScreen/Confirmation"),"Button_戻る");
+            Require(!app.Hub.HasModal && app.Hub.Page==HubPage.QuestDetail && app.Session.Energy==energy,"cancel keeps stage and energy");
+            Click(app.Hub.transform,"Button_出撃する");
+            Click(app.Hub.transform,"Button_挑戦する");
+            Require(app.Battle!=null && app.Session.Energy==energy-data.home.quests.Find(questId).energyCost,"confirm charges once");
+            yield return new WaitForSeconds(.4f);
             Require(app.Battle!=null&&app.Battle.EnemyCard.level==50,"NPC slot level50 enters battle");
             Require(app.GetComponents<AudioSource>().Length==0,"battle has no temporary audio sources");
             yield return Capture("04-battle",app.Battle.View.gameObject);

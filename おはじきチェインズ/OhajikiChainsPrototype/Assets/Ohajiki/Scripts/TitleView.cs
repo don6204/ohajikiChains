@@ -93,12 +93,7 @@ namespace Ohajiki
             if(HasBackupPanel || IsStarting)return;
             mainInteraction.interactable=false;mainInteraction.blocksRaycasts=false;
             backup=ui.Panel(screen,"BackupLink",0,0,720,1280,new Color(.12f,.18f,.20f,.68f),true);
-            var panel=ui.Panel(backup,"Backup card",54,377,612,526,SpiritUiSkin.Paper,true);
-            ui.Label(panel,"バックアップ連携",32,414,548,70,35,SpiritUiSkin.Ink,true);
-            ui.Label(panel,"連携機能は準備中です",32,362,548,42,22,SpiritUiSkin.Muted,true);
-            ui.Button(panel,"Apple ID 連携",50,256,512,76,null,false);
-            ui.Button(panel,"Google 連携",50,152,512,76,null,false);
-            ui.Button(panel,"閉じる",155,41,302,72,CloseBackup,true,SpiritUiSkin.Accent);
+            ui.BackupCard(backup,CloseBackup);
             EventSystem.current?.SetSelectedGameObject(null);
         }
         public void CloseBackup()

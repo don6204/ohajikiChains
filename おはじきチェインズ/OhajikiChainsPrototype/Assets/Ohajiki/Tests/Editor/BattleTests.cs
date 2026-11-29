@@ -32,7 +32,7 @@ namespace Ohajiki.Tests
             tuning.effectThresholds=new[]{2,4}; tuning.contactAttackFactor=.5f; tuning.advantage=2;
             Assert.AreEqual(1,BattleRules.EffectLevel(1,tuning));
             Assert.AreEqual(3,BattleRules.EffectLevel(4,tuning));
-            Assert.AreEqual(1400,BattleRules.ContactDamage(100,4,Element.Fire,Element.Wood,tuning));
+            Assert.AreEqual(400,BattleRules.ContactDamage(100,4,Element.Fire,Element.Wood,tuning));
         }
         [Test] public void AffinityMatchesAllPairs()
         {
@@ -40,8 +40,8 @@ namespace Ohajiki.Tests
             for(int a=0;a<4;a++) for(int b=0;b<4;b++)
                 Assert.AreEqual(expected[a,b],BattleRules.Affinity((Element)a,(Element)b,tuning),.0001f);
         }
-        [TestCase(0,0)] [TestCase(1,200)] [TestCase(4,860)] [TestCase(10,2450)]
-        public void NormalAttackIncludesLinearHitGrowth(int contacts,int expected) =>
+        [TestCase(0,0)] [TestCase(1,10)] [TestCase(4,40)] [TestCase(10,100)]
+        public void NormalAttackAddsTheSameFractionPerContact(int contacts,int expected) =>
             Assert.AreEqual(expected,BattleRules.ContactDamage(200,contacts,Element.Fire,Element.Fire,tuning));
         [Test] public void DeckHoldsOtherThreeAndDoesNotRepeatBeforeExhaustion()
         {
@@ -116,6 +116,19 @@ namespace Ohajiki.Tests
             var sim=new ShotSimulation(tuning);
             Assert.IsTrue(sim.Charges.All(c=>c.Element==Element.Neutral));
         }
+        [TestCase(250, 1f, 2500)]
+        [TestCase(250, 1.5f, 3750)]
+        [TestCase(600, 1f, 6000)]
+        [TestCase(1250, 1f, 6000)]
+        public void LaunchUsesTenTimesSpeedAndRespectsCap(int speed,float modifier,int expected)
+        {
+            var spirit=tuning.playerDeck[0];
+            spirit.baseSpeed=speed;
+            var sim=new ShotSimulation(tuning);
+            Assert.IsTrue(sim.Launch(Vector2.up*200,spirit,modifier));
+            Assert.AreEqual(expected,sim.Velocity.magnitude,.01f);
+        }
+
         [Test] public void BothSidesReflectAndStopInsideBoard()
         {
             foreach(bool enemy in new[]{false,true})
@@ -126,7 +139,7 @@ namespace Ohajiki.Tests
                 var direction=new Vector2(900,enemy?-100:100);
                 Assert.IsTrue(sim.Launch(direction,tuning.playerDeck[0]));
                 bool bounced=false;
-                for(int i=0;i<1000 && sim.Moving;i++)
+                for(int i=0;i<60*(1+tuning.maximumShotSpeed/tuning.deceleration) && sim.Moving;i++)
                 {
                     sim.Tick(1f/60); bounced|=sim.Velocity.x<0;
                     Assert.That(sim.Position.x,Is.InRange(tuning.shotRadius,ShotSimulation.Width-tuning.shotRadius));
@@ -139,7 +152,7 @@ namespace Ohajiki.Tests
         public void BoostedShotContinuesPastEightSecondsUntilItsSpeedReachesZero(bool enemy)
         {
             var spirit=tuning.playerDeck[0];
-            spirit.baseSpeed=900;
+            spirit.baseSpeed=90; // 900 board units/s before collecting the speed boost.
             tuning.deceleration=200;
             var sim=new ShotSimulation(tuning);
             foreach(var cell in sim.Charges)cell.Active=false;
@@ -169,9 +182,8 @@ namespace Ohajiki.Tests
         [Test] public void BoostedSplitProjectileKeepsShotOpenAfterPrimaryStops()
         {
             var spirit=tuning.playerDeck[0];
-            spirit.baseSpeed=600;
+            spirit.baseSpeed=60; // 600 board units/s before splitting.
             tuning.deceleration=100;
-            tuning.allClearRefillDelay=60;
             var sim=new ShotSimulation(tuning);
             foreach(var cell in sim.Charges)cell.Active=false;
             var split=sim.Charges[0];

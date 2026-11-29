@@ -11,7 +11,7 @@ namespace Ohajiki.Tests
         {
             tuning=ScriptableObject.CreateInstance<BattleTuning>();
             spirit=ScriptableObject.CreateInstance<SpiritDefinition>();
-            spirit.element=Element.Fire;spirit.baseHp=100;spirit.baseAttack=100;
+            spirit.element=Element.Fire;spirit.baseHp=100;spirit.baseAttack=300;
             spirit.skill=Skill.Attack;spirit.skillPower=new[]{71f};
             for(int i=0;i<12;i++){tuning.playerDeck[i]=spirit;tuning.enemyDeck[i]=spirit;}
         }
@@ -60,12 +60,13 @@ namespace Ohajiki.Tests
         [Test] public void WeightedContactIncreaseDoesNotRetroactivelyBoostEarlierHits()
         {
             var state=new BattleState(tuning);
-            Assert.AreEqual(100,state.ApplyContactDamage(false,spirit,100));
-            Assert.AreEqual(158,state.ApplyContactDamage(false,spirit,258));
-            // 100 + 100 * 1.05 * 1.5 = 257.5, rounded once to 258.
-            var normal=state.ResolveNormal(false,spirit,2,0,tuning,2.575);
-            Assert.AreEqual(258,normal.appliedNormalDamage);
-            Assert.AreEqual(942,state.Enemy.Hp);
+            spirit.baseAttack=200;
+            Assert.AreEqual(10,state.ApplyContactDamage(false,spirit,10));
+            Assert.AreEqual(15,state.ApplyContactDamage(false,spirit,25));
+            // One unboosted contact contributes 10, the boosted contact contributes 15.
+            var normal=state.ResolveNormal(false,spirit,2,0,tuning,2.5);
+            Assert.AreEqual(25,normal.appliedNormalDamage);
+            Assert.AreEqual(1175,state.Enemy.Hp);
         }
         [Test] public void LethalContactClampsHpAndRejectsFurtherDamage()
         {

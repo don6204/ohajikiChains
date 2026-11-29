@@ -88,8 +88,6 @@ namespace Ohajiki.Tests
             {
                 var d=stage.Data;Assert.AreEqual(25,d.home.catalog.Length);Assert.AreEqual(25,d.npcs.Length);
                 Assert.AreEqual(25,d.home.quests.quests.Length);Assert.AreEqual(4,d.home.banners.Length);
-                CollectionAssert.AreEqual(new[]{100f,120f,140f,160f,180f},d.home.catalog[0].skillPower);
-                CollectionAssert.AreEqual(new[]{.9f,1.1f,1.3f,1.5f,1.7f},d.home.catalog[8].skillPower);
                 Assert.IsTrue(d.home.catalog[7].IsValid);Assert.AreEqual(0,d.home.catalog[7].Power(5));
                 Assert.IsTrue(d.npcs.All(n=>n.deck.Length==12));
                 Assert.IsTrue(d.npcs.Single(n=>n.id=="NPC0000_0003").deck.All(s=>s.level==50));
@@ -97,9 +95,17 @@ namespace Ohajiki.Tests
                 Assert.AreEqual(Element.Water,d.home.catalog[13].element);Assert.AreEqual(770,d.home.catalog[13].baseHp);
                 Assert.AreEqual(10,d.home.maximumEnergy);Assert.AreEqual(300,d.home.energyRecoverySeconds);
                 var workbook=MasterWorkbook.Read(source);
-                float growth=workbook.Table("定数").Single(r=>r.Required("id")=="BattleTuning.contactAttackFactor").Float("value_float",0);
-                Assert.AreEqual(growth,d.battle.contactAttackFactor,"contact growth follows the current master value");
+                if(workbook.Sheets.TryGetValue("ミッション",out var missions))
+                {
+                    CollectionAssert.AreEqual(missions.Select(r=>r.Required("id")),d.home.missions.Select(m=>m.id));
+                    CollectionAssert.AreEqual(missions.Select(r=>r.Int("count_max")),d.home.missions.Select(m=>m.target));
+                }
+                float factor=workbook.Table("定数").Single(r=>r.Required("id")=="BattleTuning.contactAttackFactor").Float("value_float",0);
+                Assert.AreEqual(factor,d.battle.contactAttackFactor,"contact factor follows the current master value");
                 var sourceSpirits=workbook.Index("スピリター");
+                if(workbook.Sheets.TryGetValue("ログインボーナス",out var loginBonuses))
+                    CollectionAssert.AreEqual(loginBonuses.Where(row=>row.Get("type")!=null)
+                        .Select(row=>row.Required("id")),d.home.loginBonuses.Select(b=>b.id));
                 var textures=workbook.Index("テクスチャ");
                 Assert.AreEqual(99999999999L,d.items.Single(item=>item.id=="ITEM0000_0008").maximum);
                 foreach(var row in workbook.Table("チャージボール種類"))
@@ -107,7 +113,7 @@ namespace Ohajiki.Tests
                     var kind=workbook.Index("チャージボール")[row.Required("exc_id")];
                     int index=BattleTuning.ChargeSpriteIndex((SpecialCharge)(kind.Int("number")-1),(Element)row.Int("type"));
                     var reference=textures[row.Required("cb_tex_id")];
-                    Assert.AreEqual(Path.GetFileNameWithoutExtension(reference.Required("tex_pass")),d.battle.chargeSprites[index].name);
+                    Assert.AreEqual(Path.GetFileNameWithoutExtension(reference.Get("tex_file_pass")??reference.Required("tex_pass")),d.battle.chargeSprites[index].name);
                 }
                 foreach(var spirit in d.home.catalog)
                 {
@@ -115,9 +121,15 @@ namespace Ohajiki.Tests
                     Assert.AreEqual(MasterDataImporter.DisplayText(row.Get("description")),spirit.description,spirit.masterId);
                     Assert.AreEqual(row.Int("number",1),spirit.catalogNumber,spirit.masterId);
                     Assert.AreEqual(row.Int("atk",0),spirit.baseAttack,"attack imported for "+spirit.masterId);
+                    Assert.AreEqual(row.Float("speed",1),spirit.baseSpeed,"speed imported for "+spirit.masterId);
+                    if(spirit.skill!=Skill.Cleanse)
+                    {
+                        var suffix=row.Int("nsk_category",0,1)==0?"_num_fixed":"_num_rate";
+                        CollectionAssert.AreEqual(Enumerable.Range(1,5).Select(level=>row.Float("nsk_lv"+level+suffix,0)),spirit.skillPower);
+                    }
                     string reference=row.Get(row.Columns.ContainsKey("sp_tex_id")?"sp_tex_id":"tex_id");
                     if(reference!=null && textures.TryGetValue(reference,out var texture))
-                        reference=texture.Bool("is_frg")?texture.Required("tex_pass"):null;
+                        reference=texture.Bool("is_frg")?(texture.Get("tex_file_pass")??texture.Required("tex_pass")):null;
                     if(reference==null)
                     {
                         Assert.IsNull(spirit.portrait,"empty portrait for "+spirit.masterId);

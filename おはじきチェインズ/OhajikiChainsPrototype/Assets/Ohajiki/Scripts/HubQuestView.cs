@@ -34,13 +34,6 @@ namespace Ohajiki
                 banner.preserveAspect = true;
                 ChromeButton(banner, () => OpenQuest(featured.id));
             }
-            else
-            {
-                var title = SpiritText(board, "スピリットバトル", 65, 879, 590, 68, 43);
-                title.fontStyle = TMPro.FontStyles.Bold;
-                title.color = new Color32(102, 30, 19, 255);
-                SpiritText(board, "挑戦するクエストを選ぼう", 65, 831, 590, 43, 25);
-            }
         }
 
         // Card and banner bounds use the top-left of the 1117 x 1409 generated artwork.
@@ -217,7 +210,18 @@ namespace Ohajiki
             var q=session.Config.quests.Find(id);
             if(q.energyCost>session.MaximumEnergy){Message("ランクを上げて最大エネルギーを増やしてください。");return;}
             if(session.Energy<q.energyCost){RequestEnergyRefill(()=>RequestQuest(id));return;}
-            Confirm("出撃しますか？",$"{q.DisplayTitle}\nエネルギー {q.energyCost} を使用します。",()=>QuestRequested?.Invoke(id));
+            ConfirmStageChallenge(q.DisplayTitle,q.energyCost,()=>QuestRequested?.Invoke(id));
+        }
+        internal void RequestStandardBattle()
+        {
+            int cost=session.Config.battleEnergyCost;
+            if(session.Energy<cost){RequestEnergyRefill(RequestStandardBattle);return;}
+            ConfirmStageChallenge("スピリットバトル",cost,()=>BattleRequested?.Invoke());
+        }
+        void ConfirmStageChallenge(string title,int cost,Action start)
+        {
+            string body=$"{title}\nマイデッキ {session.ActiveDeck+1}　HP {session.DeckHp:N0}\n消費エネルギー {cost}　（{session.Energy} → {session.Energy-cost}）";
+            Confirm("このステージに挑戦しますか？",body,start,acceptLabel:"挑戦する");
         }
         public void RequestEnergyRefill(Action after=null)
         {

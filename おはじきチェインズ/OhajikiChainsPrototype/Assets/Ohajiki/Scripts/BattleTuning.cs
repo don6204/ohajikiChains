@@ -59,6 +59,7 @@ namespace Ohajiki
         [Range(.1f, .4f)] public float boardBottom = .22f;
         [Range(.6f, .85f)] public float boardTop = .78f;
         [Header("全消し / ゲーム内時間")]
+        [Tooltip("旧MasterDataの取込互換用。ショット中の盤面補充は行いません。")]
         [Min(.1f)] public float allClearRefillDelay = 5;
         [Min(1)] public float allClearAttackMultiplier = 1.15f;
         [Range(1, 2)] public float allClearBannerSeconds = 1.5f;

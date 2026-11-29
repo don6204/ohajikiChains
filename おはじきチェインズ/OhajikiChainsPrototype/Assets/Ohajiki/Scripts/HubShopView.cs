@@ -9,13 +9,13 @@ namespace Ohajiki
         bool purchaseMode;
         int shopTab;
         static readonly string[] rewardNames={"メダル","無償宝石","火パワー","水パワー","木パワー","全パワー","輝く石","イベントポイント","有償宝石"};
-        string RewardText(ShopProduct product) => product.category==ShopCategory.Premium?
+        string RewardText(ShopProduct product,int quantity=1) => product.category==ShopCategory.Premium?
             $"毎日 宝石{session.Shop.Config.premiumDailyGems}個 / 購入月の月末まで":
-            string.Join(" / ",product.rewards.Select(r=>$"{(r.kind==ShopRewardKind.Gems && product.currency==ShopCurrency.SimulatedYen?"有償宝石":rewardNames[(int)r.kind])} {r.amount:N0}"));
-        static string PriceText(ShopProduct product)
+            string.Join(" / ",product.rewards.Select(r=>$"{(r.kind==ShopRewardKind.Gems && product.currency==ShopCurrency.SimulatedYen?"有償宝石":rewardNames[(int)r.kind])} {(long)r.amount*quantity:N0}"));
+        static string PriceText(ShopProduct product,int quantity=1)
         {
             if(product.currency==ShopCurrency.SimulatedYen)return $"価格 {product.price:N0}円";
-            return new[]{"メダル","宝石","輝く石","イベントポイント"}[(int)product.currency]+$" {product.price:N0}";
+            return new[]{"メダル","宝石","輝く石","イベントポイント"}[(int)product.currency]+$" {(long)product.price*quantity:N0}";
         }
         string LimitText(ShopProduct product)
         {
@@ -95,9 +95,10 @@ namespace Ohajiki
             SpiritButton(content,shop.PremiumActive?"購入済み":available?"プレミアムパスを購入":reason,96,53,464,79,()=>ShowShopConfirmation(product.id),available,25);
 
         }
-        public void ShowShopConfirmation(string id)
+        public void ShowShopConfirmation(string id) => ShowShopConfirmation(id,1);
+        void ShowShopConfirmation(string id,int quantity)
         {
-            var quote=session.Shop.Prepare(id,out string reason);
+            var quote=session.Shop.Prepare(id,out string reason,quantity);
             if(quote==null) {Message(reason);return;}
             // Close the old modal before attaching this quote's cancellation callback.
             OpenModal("ShopConfirmation",new Color(0,0,0,.9f));
@@ -106,25 +107,33 @@ namespace Ohajiki
             var box=SpiritPanel(modal,"Dialog",48,300,624,680);
             ui.Label(box,cash?"仮購入しますか？（請求なし）":"このアイテムと交換しますか？",24,570,576,80,29,null,true);
             ui.Label(box,product.title,24,475,576,80,27,null,true);
-            ui.Label(box,RewardText(product),30,355,564,105,23,HubWidgets.Muted,true);
-            ui.Label(box,PriceText(product),24,282,576,60,31,null,true);
+            ui.Label(box,RewardText(product,quantity),30,355,564,105,23,HubWidgets.Muted,true);
+            ui.Label(box,(cash?"":"合計　")+PriceText(product,quantity),24,282,576,60,31,null,true);
             ui.Label(box,LimitText(product),24,228,576,46,19,HubWidgets.Muted,true);
+            if(!cash)
+            {
+                int max=session.Shop.MaximumQuantity(product);
+                ui.Button(box,"－",28,130,88,72,()=>ShowShopConfirmation(id,quantity-1),quantity>1);
+                ui.Label(box,$"{quantity:N0} 回",120,130,226,72,28,null,true);
+                ui.Button(box,"＋",350,130,88,72,()=>ShowShopConfirmation(id,quantity+1),quantity<max);
+                ui.Button(box,"最大",454,130,142,72,()=>ShowShopConfirmation(id,max),quantity<max);
+            }
             if(cash)ui.Button(box,"特定商取引法に基づく表記",80,106,464,40,()=>ShowLegalNotice(()=>ShowShopConfirmation(id)));
             ui.Button(box,"いいえ",28,28,250,76,CloseModal);
             ui.Button(box,"はい",304,28,292,76,()=>{
                 DismissModal(false);
                 bool ok=session.Shop.Confirm(quote,out string message);Render();
-                if(ok)ShowShopResult(product);else Message(message);
+                if(ok)ShowShopResult(product,quantity);else Message(message);
             },true,HubWidgets.Accent);
         }
-        void ShowShopResult(ShopProduct product)
+        void ShowShopResult(ShopProduct product,int quantity)
         {
             OpenModal("ShopResult",SpiritUiSkin.Paper,fullScreen:true);
             var result=SpiritPanel(modal,"Receipt",48,286,624,708);
             SpiritText(result,product.currency==ShopCurrency.SimulatedYen?"テスト購入が完了しました":"交換しました",20,586,584,90,38);
             skin.Image(result,"Divider",null,48,575,528,2,new Color32(191,166,117,255));
-            SpiritText(result,product.title,25,488,574,70,31);
-            SpiritText(result,RewardText(product),25,361,574,124,25);
+            SpiritText(result,quantity>1?$"{product.title} × {quantity:N0}":product.title,25,488,574,70,31);
+            SpiritText(result,RewardText(product,quantity),25,361,574,124,25);
             SpiritText(result,$"有償宝石 {session.PaidGems:N0}　無償宝石 {session.FreeGems:N0}\nメダル {session.Progress.Coins:N0}　輝く石 {session.ShiningStones:N0}",25,233,574,110,25);
             SpiritButton(result,"閉じる",138,35,348,76,()=>{CloseModal();Render();});
         }

@@ -33,18 +33,18 @@ namespace Ohajiki
             public int Damage { get; internal set; }
             public int OpponentTurns { get; internal set; }
         }
+        public static float BoardSpeedMultiplier => MasterConstants.GetFloat("BattleSpeedCorrection", 10f);
         public const float Width = 624, Height = 650;
         public readonly Charge[] Charges;
         public Vector2 Position => primary.Position;
         public Vector2 Velocity => primary.Velocity;
         public int Matched { get; private set; }
         public int Collected { get; private set; }
-        public float WeightedContacts { get; private set; }
-        public double DamageWeight { get; private set; }
+        public double WeightedContacts { get; private set; }
         public int ResetCount { get; private set; }
         public int AllClearCount { get; private set; }
-        public bool AwaitingAllClearRefill => allClearAt >= 0;
-        public float AllClearWaitSeconds => AwaitingAllClearRefill ? Mathf.Max(0, elapsed - allClearAt) : 0;
+        public bool ClearedThisShot => allClearAt >= 0;
+        public float SecondsSinceAllClear => ClearedThisShot ? Mathf.Max(0, elapsed - allClearAt) : 0;
         public bool Moving { get; private set; }
         public bool EnemySide { get; private set; }
         public IReadOnlyList<Projectile> Projectiles => projectileView;
@@ -150,13 +150,12 @@ namespace Ohajiki
             shotElement = spirit.element;
             Matched = Collected = 0;
             WeightedContacts = elapsed = 0;
-            DamageWeight=0;
             allClearAt = -1;
             actionSplitUsed = false;
             projectiles.Clear();
             primary.AttackMultiplier = 1;
             primary.EnteredField = fieldEntryBounds.Contains(primary.Position);
-            primary.Velocity = direction.normalized * Mathf.Min(tuning.maximumShotSpeed, spirit.Speed * Mathf.Max(.01f, speedMultiplier));
+            primary.Velocity = direction.normalized * Mathf.Min(tuning.maximumShotSpeed, spirit.Speed * BoardSpeedMultiplier * Mathf.Max(.01f, speedMultiplier));
             primary.Active = true;
             projectiles.Add(primary);
             Moving = true;
@@ -198,8 +197,6 @@ namespace Ohajiki
                 bool anyActive = false;
                 foreach (var projectile in projectiles) anyActive |= projectile.Active;
                 if (!anyActive && rockets.Count == 0) FinishShot();
-                else if (anyActive && AwaitingAllClearRefill && elapsed - allClearAt >= tuning.allClearRefillDelay)
-                    ResetBoard(); // Keep this shot's velocity, clones, contacts, skill level and damage.
             }
         }
         void Advance(Projectile projectile, float dt)
@@ -268,7 +265,6 @@ namespace Ohajiki
             if(charge.Special==SpecialCharge.AttackBoost)
                 projectile.AttackMultiplier=Mathf.Min(tuning.maximumContactMultiplier,projectile.AttackMultiplier*tuning.specialAttackMultiplier);
             WeightedContacts += projectile.AttackMultiplier;
-            DamageWeight=Math.Min(double.MaxValue,DamageWeight+projectile.AttackMultiplier*BattleRules.HitDamageMultiplier(Collected,tuning.contactAttackFactor));
             bool same = charge.Element == shotElement;
             if (same) Matched++;
             CollectedCharge?.Invoke(index, same);
@@ -306,8 +302,8 @@ namespace Ohajiki
                 Split(projectile, actingSpirit.splitTotalProjectiles);
             }
             // Crossing rockets and split projectiles may reach the final cells in one step.
-            // The pending timestamp makes this a single event for each emptied board.
-            if (!Moving || AwaitingAllClearRefill) return;
+            // Report the last contact only once for this shot.
+            if (!Moving || ClearedThisShot) return;
             foreach (var remaining in Charges) if (remaining.Active) return;
             allClearAt = elapsed;
             AllClearCount++;

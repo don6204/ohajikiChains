@@ -399,9 +399,26 @@ namespace Ohajiki
             Require(template.boardColumns==8&&template.boardRows==8&&sim.Charges.Length==64,"8 x 8 authored board");
             Require(battle.View.Board.GetComponentsInChildren<RectTransform>().Count(r=>r.name.StartsWith("Charge_",StringComparison.Ordinal))==64,"64 visible charge cells");
             CheckShotLaneInput(battle);
+            sim=battle.Simulation;
+            battle.Select((battle.SelectedSlot+1)%SpiritDeck.HandSize);
+            for(int i=0;i<sim.Charges.Length;i++)
+            {
+                var ring=battle.View.Board.Find("Charge_"+i+"/SelectionRing").GetComponent<Image>();
+                Require(ring.enabled==(sim.Charges[i].Active && sim.Charges[i].Element==battle.PlayerCard.element) &&
+                    !ring.raycastTarget,"selected hand marks only matching balls");
+            }
+            var attributes=new[]{"火","水","木","無"};
+            Require(battle.View.GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="敵の次の行動　"+attributes[(int)battle.EnemyCard.element]+"属性"),"preview matches queued enemy");
             yield return Capture("01-board-540x960");
+            yield return new WaitForSeconds(.8f);
+            Require(!battle.View.Board.GetComponentsInChildren<Image>().Any(i=>i.name=="SelectionRing" && i.enabled),"selection pulse ends");
             yield return CaptureChargeVariants(battle);
+            sim=battle.Simulation;
             Require(battle.Shoot(new Vector2(360,18)),"trail preview launch");
+            int skillLevel=BattleRules.EffectLevel(sim.Matched,template);
+            var goal=battle.View.GetComponentsInChildren<TMP_Text>().Single(t=>t.name=="NextSkillLevel");
+            Require(skillLevel<=template.effectThresholds.Length &&
+                goal.text==$"{attributes[(int)battle.PlayerCard.element]} あと{template.effectThresholds[skillLevel-1]-sim.Matched}個","shot shows remaining matches");
             yield return new WaitForSeconds(.16f);
             yield return Capture("02-shot-trail");
             var wallLayer=battle.View.Board.Find("Wall impacts");
@@ -432,40 +449,50 @@ namespace Ohajiki
             Require(battle.Shoot(Vector2.up*300),"cascade launch");
             yield return Until(()=>sim.AllClearCount==1,4,"all-clear fires once after the rockets reach the last cells");
             Require(sim.Collected==64&&sim.Charges.All(c=>!c.Active),"all 64 consumed in one chain");
-            yield return Until(()=>sim.AllClearWaitSeconds>=.15f,2,"central impact reaches peak");
+            yield return Until(()=>sim.SecondsSinceAllClear>=.15f,2,"central impact reaches peak");
             var field=(RectTransform)battle.View.Board.Find("ChargeField");
             var impact=feedback.transform.Find("AllClearImpact");
             Require(Vector3.Distance(impact.position,field.TransformPoint(field.rect.center))<1,"all-clear at puzzle center");
             var shotTrail=battle.View.Board.GetComponentInChildren<SpiritShotTrail>();
             Require(shotTrail && shotTrail.SampleCount>=2 && !shotTrail.raycastTarget,"moving shot draws a ribbon");
+            Require(impact.Find("AllClearBonus").GetComponent<TMP_Text>().text==$"次の自分のターン　攻撃力×{durable.allClearAttackMultiplier:0.##}","all-clear announces the configured bonus");
+            Require(battle.View.GetComponentsInChildren<TMP_Text>().Any(t=>t.name=="NextSkillLevel" && t.text=="最大Lv"),"full chain shows max level");
             yield return Capture("03-all-clear-impact");
-            yield return Until(()=>sim.AllClearWaitSeconds>=.65f,2,"centered text settles");
+            yield return Until(()=>sim.SecondsSinceAllClear>=.65f,2,"centered text settles");
             Require(feedback.AllClearVisible,"gold banner appears");
             var label=battle.View.GetComponentsInChildren<TMP_Text>().Single(t=>t.name=="AllClearText");
             Require(label.text=="全消し"&&label.color.r>.95f&&label.color.g>.7f&&label.color.b<.3f,"gold Japanese all-clear label");
             float x=feedback.AllClearPosition.x;yield return new WaitForSeconds(.08f);
             Require(feedback.AllClearPosition.x==x && feedback.AllClearPosition==Vector2.zero,"all-clear stays centered");
-            battle.TogglePause();float pausedAge=sim.AllClearWaitSeconds;var pausedPosition=feedback.AllClearPosition;
+            battle.TogglePause();float pausedAge=sim.SecondsSinceAllClear;var pausedPosition=feedback.AllClearPosition;
             yield return Capture("03-all-clear-gold");yield return new WaitForSeconds(.3f);
-            Require(sim.AllClearWaitSeconds==pausedAge&&feedback.AllClearPosition==pausedPosition,"pause freezes refill and banner");
+            Require(sim.SecondsSinceAllClear==pausedAge&&feedback.AllClearPosition==pausedPosition,"pause freezes the shot and banner");
             battle.TogglePause();
             yield return Until(()=>!feedback.AllClearVisible,2,"banner completes");
-            Require(sim.AllClearWaitSeconds>=1&&sim.AllClearWaitSeconds<=2,"banner lasts between one and two game seconds");
-            yield return Until(()=>sim.AllClearWaitSeconds>=4.8f,5,"near five-second threshold");
-            Require(sim.ResetCount==1&&sim.Charges.All(c=>!c.Active),"no early refill");
-            yield return Until(()=>sim.ResetCount==2,1,"moving shot refills after five seconds");
-            Require(sim.Moving&&sim.Collected>=64&&sim.Matched>=64,"refill preserves moving shot and accumulated hits");
-            Require(battle.View.Board.GetComponentsInChildren<RectTransform>().Any(r=>r.name.StartsWith("Charge_",StringComparison.Ordinal)),"refilled balls become visible immediately");
-            yield return Capture("04-refilled-mid-shot");
+            Require(sim.SecondsSinceAllClear>=1&&sim.SecondsSinceAllClear<=2,"banner lasts between one and two game seconds");
+            yield return Until(()=>sim.SecondsSinceAllClear>=5.2f,6,"shot passes old refill time");
+            Require(sim.Moving && sim.ResetCount==1 && sim.Collected==64 && sim.AllClearCount==1 &&
+                sim.Charges.All(c=>!c.Active),"board stays empty throughout the shot");
+            yield return Capture("04-empty-mid-shot");
             sim.Tick(3.2f); // The shot has travelled for over eight seconds since launch.
             yield return null;
             Require(battle.Phase==BattlePhase.PlayerShot && battle.State.ShotInProgress && sim.Moving,
                 "the turn stays in the shot phase while the spirit is still travelling");
-            battle.Restart();Require(shotTrail.SampleCount==0,"restart clears trail");Require(!feedback.AllClearVisible&&!battle.Simulation.AwaitingAllClearRefill,"retry clears banner and timer");
-            durable.deceleration=battle.PlayerCard.Speed;PlaceCascade(battle);
+            battle.Restart();Require(shotTrail.SampleCount==0,"restart clears trail");Require(!feedback.AllClearVisible&&!battle.Simulation.ClearedThisShot,"retry clears banner and timer");
+            durable.deceleration=battle.PlayerCard.Speed*ShotSimulation.BoardSpeedMultiplier;PlaceCascade(battle);
             Require(battle.Shoot(Vector2.up*300),"short-shot launch");
             yield return Until(()=>!battle.Simulation.Moving,3,"shot ends before delay");
-            Require(battle.Simulation.ResetCount==1&&!battle.Simulation.AwaitingAllClearRefill,"stopped shot has no delayed refill");
+            Require(battle.Simulation.ResetCount==1&&!battle.Simulation.ClearedThisShot,"stopped shot has no delayed refill");
+            yield return Until(()=>battle.Phase==BattlePhase.Ready,20,"next hand after all-clear");
+            Require(battle.State.Player.AllClearAttackMultiplier==durable.allClearAttackMultiplier,"bonus active for next player hand");
+            for(int i=0;i<SpiritDeck.HandSize;i++)
+            {
+                var attack=battle.View.transform.Find("Screen/HandTray/HandCard"+i+"/HandAttack").GetComponent<TMP_Text>();
+                var card=durable.playerDeck[battle.Deck.CardAt(i)];
+                Require(attack.text==$"↑ 攻撃 {BattleRules.RoundDamage(card.Attack*battle.State.Player.AttackMultiplier):N0}" &&
+                    attack.fontStyle==FontStyles.Bold,"hand shows boosted attack");
+            }
+            yield return Capture("05-bonus-hand");
             app.ReturnHome();foreach(var spirit in durable.playerDeck.Concat(durable.enemyDeck))Destroy(spirit);Destroy(durable);
             yield return new WaitForSeconds(.3f);
             Require(FindObjectsByType<BattleFeedback>(FindObjectsSortMode.None).Length==0,"return destroys all-clear UI");
@@ -488,7 +515,7 @@ namespace Ohajiki
                 yield return null;
             }
             Debug.Log("BOARD RANDOM PASS: six distinct layouts on three entries to "+stage.id+" and three restarts.");
-            Debug.Log("BOARD SMOKE PASS: framed 64-cell board with clear charge artwork and unobstructed input at 3 resolutions, missile-chain all-clear once, shot trails, warp trail breaks, wall-contact flashes, centered gold impact 1-2 seconds, pause, five-second moving refill with visible cells and preserved hits, stopped-shot cancellation, retry and return cleanup.");
+            Debug.Log("BOARD SMOKE PASS: framed 64-cell board with clear charge artwork and unobstructed input at 3 resolutions, missile-chain all-clear once, shot trails, warp trail breaks, wall-contact flashes, centered gold impact 1-2 seconds, pause, empty board beyond five seconds with preserved hits, stopped-shot cancellation, retry and return cleanup.");
             Application.Quit(0);
         }
     }

@@ -54,6 +54,13 @@ namespace Ohajiki
         public int MaximumEnergy => Config.maximumEnergy+(Progress.Rank-1)*Config.energyPerRank;
         public int FriendCapacity => Config.baseFriendCapacity+(Progress.Rank-1)*Config.friendsPerRank;
         public bool IsCleared(string id)=>clearedQuests.Contains(id);
+        public QuestDefinition FeaturedEvent()
+        {
+            if(Config.quests==null)return null;
+            var today=ShopCalendar.Today(clock());
+            return Config.quests.quests.Where(q=>q.category==QuestCategory.Event && q.CalendarOpen(today))
+                .OrderByDescending(q=>q.banner!=null).ThenBy(q=>q.order).FirstOrDefault();
+        }
         public bool QuestAvailable(string id,out string reason)
         {
             var quest=Config.quests?.Find(id);reason=null;

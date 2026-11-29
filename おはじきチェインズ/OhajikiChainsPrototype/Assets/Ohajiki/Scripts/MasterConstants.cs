@@ -28,6 +28,7 @@ namespace Ohajiki
         {
             var result=new Dictionary<string,Rule>(StringComparer.Ordinal);
             void Add(string id,double min,double max,bool integer=false)=>result.Add(id,new Rule(min,max,integer));
+            Add("BattleSpeedCorrection",float.Epsilon,float.MaxValue);
             Add("PlayerSession.initialOwnedCopies",1,100000,true);
             Add("PlayerSession.initialDeckOffset",0,100000,true);
             Add("PlayerSession.materialLevelGain",1,60,true);

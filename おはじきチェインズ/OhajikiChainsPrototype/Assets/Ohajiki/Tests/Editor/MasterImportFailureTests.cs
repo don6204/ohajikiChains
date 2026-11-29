@@ -39,7 +39,7 @@ namespace Ohajiki.Tests
                 .Concat(battle.enemyDeck).Where(obj=>obj!=null).Distinct()
                 .ToDictionary(obj=>obj,obj=>EditorJsonUtility.ToJson(obj));
         }
-        void ChangeCopyCell(string sheetName,string address,string replacement)
+        void EditSheetCopy(string sheetName,Action<XDocument> edit)
         {
             using(var zip=ZipFile.Open(temporary,ZipArchiveMode.Update))
             {
@@ -51,6 +51,14 @@ namespace Ohajiki.Tests
                 target=target.StartsWith("/",StringComparison.Ordinal)?target.TrimStart('/'):"xl/"+target;
                 var entry=zip.GetEntry(target);Assert.NotNull(entry);
                 var document=Read(entry);
+                edit(document);
+                entry.Delete();
+                using(var stream=zip.CreateEntry(target).Open())document.Save(stream);
+            }
+        }
+        void ChangeCopyCell(string sheetName,string address,string replacement)
+        {
+            EditSheetCopy(sheetName,document=>{
                 var cell=document.Descendants(S+"c").Single(c=>(string)c.Attribute("r")==address);
                 if(replacement==null)cell.Remove();
                 else
@@ -58,8 +66,55 @@ namespace Ohajiki.Tests
                     cell.RemoveNodes();cell.SetAttributeValue("t","inlineStr");
                     cell.Add(new XElement(S+"is",new XElement(S+"t",replacement)));
                 }
-                entry.Delete();
-                using(var stream=zip.CreateEntry(target).Open())document.Save(stream);
+            });
+        }
+        void ReplaceDataRows(string sheet,params string[][] values)
+        {
+            EditSheetCopy(sheet,document=>{
+                var data=document.Descendants(S+"sheetData").Single();
+                data.Elements(S+"row").Where(r=>(int)r.Attribute("r")>=4).Remove();
+                for(int i=0;i<values.Length;i++)
+                {
+                    int number=i+4;
+                    var row=new XElement(S+"row",new XAttribute("r",number));
+                    for(int j=0;j<values[i].Length;j++)
+                    {
+                        if(values[i][j]==null)continue;
+                        string address=((char)('B'+j)).ToString()+number;
+                        row.Add(new XElement(S+"c",new XAttribute("r",address),new XAttribute("t","inlineStr"),
+                            new XElement(S+"is",new XElement(S+"t",values[i][j]))));
+                    }
+                    data.Add(row);
+                }
+            });
+        }
+        [TestCase("day-2","2",null)]
+        [TestCase("day-2","3","連番")]
+        [TestCase("day-1","2","重複")]
+        public void LoginBonusImportsItemsAndSpiritsAndValidatesRewardRows(string secondId,string secondDay,string error)
+        {
+            string source=MasterDataImporter.DefaultPath;
+            temporary=Path.Combine(Path.GetDirectoryName(source),"ohajiki-login-test-"+Guid.NewGuid().ToString("N")+".xlsx");
+            File.Copy(source,temporary);
+            ReplaceDataRows("ログインボーナス",new[]{"LB-TEST","2","プレミアム応援","1","2026-01-01","2027-01-01"});
+            ReplaceDataRows("ログインボーナス報酬",
+                new[]{"day-1","LB-TEST","1","0",null,"ITEM0000_0000","50"},
+                new[]{secondId,"LB-TEST",secondDay,"1","SP0000_0000",null,"2"});
+            if(error!=null)
+            {
+                StringAssert.Contains(error,Assert.Throws<InvalidDataException>(()=>{
+                    using(var stage=MasterDataImporter.Prepare(temporary)){}
+                }).Message);
+                return;
+            }
+            using(var stage=MasterDataImporter.Prepare(temporary))
+            {
+                var bonus=stage.Data.home.loginBonuses.Single();
+                Assert.AreEqual("LB-TEST",bonus.id);Assert.AreEqual(2,bonus.type);Assert.IsTrue(bonus.repeat);
+                CollectionAssert.AreEqual(new[]{1,2},bonus.rewards.Select(r=>r.day));
+                CollectionAssert.AreEqual(new[]{50,2},bonus.rewards.Select(r=>r.amount));
+                Assert.AreEqual(-1,bonus.rewards[0].spiritIndex);Assert.AreEqual(ShopRewardKind.Medals,bonus.rewards[0].kind);
+                Assert.AreEqual("SP0000_0000",stage.Data.home.catalog[bonus.rewards[1].spiritIndex].masterId);
             }
         }
         [TestCase("NPCデッキ","sp_id","MISSING_SPIRIT_REFERENCE","参照先")]

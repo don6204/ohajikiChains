@@ -187,8 +187,13 @@ namespace Ohajiki
             var runtime=new GameObject("RuntimeBattle");runtime.transform.SetParent(transform,false);
             Battle=runtime.AddComponent<PrototypeBattle>();
             Battle.ConfigureSession(loadout.Tuning,japaneseFont,Session.Progress);
-            Battle.HomeRequested+=ReturnHome;Battle.RetryRequested+=EnterBattle;
+            Battle.HomeRequested+=ReturnHome;Battle.RetryRequested+=RetryStandardBattle;
             Battle.ExperienceEarned+=AwardSpiritExperience;
+        }
+        void RetryStandardBattle()
+        {
+            ReturnHome();
+            Hub.RequestStandardBattle();
         }
         void AwardSpiritExperience(int experience)
         {
@@ -205,7 +210,7 @@ namespace Ohajiki
         {
             if(Battle!=null)
             {
-                Battle.HomeRequested-=ReturnHome;Battle.RetryRequested-=EnterBattle;
+                Battle.HomeRequested-=ReturnHome;Battle.RetryRequested-=RetryStandardBattle;
                 Battle.RetryRequested-=RetryQuest;
                 Battle.ExperienceEarned-=AwardSpiritExperience;
                 Battle.gameObject.SetActive(false);Destroy(Battle.gameObject);Battle=null;

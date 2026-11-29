@@ -11,7 +11,7 @@ namespace Ohajiki.Tests
         {
             tuning=ScriptableObject.CreateInstance<BattleTuning>();
             spirit=ScriptableObject.CreateInstance<SpiritDefinition>();
-            spirit.element=Element.Fire;spirit.baseHp=100;spirit.baseAttack=100;
+            spirit.element=Element.Fire;spirit.baseHp=100;spirit.baseAttack=300;
             spirit.skill=Skill.Attack;spirit.skillPower=new[]{71f};
             for(int i=0;i<12;i++){tuning.playerDeck[i]=spirit;tuning.enemyDeck[i]=spirit;}
         }

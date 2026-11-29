@@ -66,7 +66,7 @@ namespace Ohajiki
             return (string.IsNullOrEmpty(banner.availableFrom)||ParseDate(banner.availableFrom,out start)) &&
                 (string.IsNullOrEmpty(banner.availableUntil)||ParseDate(banner.availableUntil,out end)) && start<end;
         }
-        static bool ParseDate(string value,out DateTimeOffset date)
+        internal static bool ParseDate(string value,out DateTimeOffset date)
         {
             if(DateTime.TryParseExact(value,new[]{"yyyy-MM-dd","yyyy-MM-dd'T'HH:mm:ss","yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"},
                 CultureInfo.InvariantCulture,DateTimeStyles.None,out var local))

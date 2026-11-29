@@ -5,6 +5,29 @@ namespace Ohajiki
 {
     public enum GachaKind { Standard, Event, Limited, Paid }
     [Serializable]
+    public sealed class LoginBonusDefinition
+    {
+        public string id, title, availableFrom, availableUntil;
+        public int type;
+        public bool repeat;
+        public LoginBonusReward[] rewards = Array.Empty<LoginBonusReward>();
+    }
+    [Serializable]
+    public sealed class LoginBonusReward
+    {
+        public int day, amount;
+        public int spiritIndex = -1;
+        public ShopRewardKind kind;
+    }
+    [Serializable]
+    public sealed class MissionDefinition
+    {
+        public string id, title, description, availableFrom, availableUntil;
+        public int group, sequence, category, condition, target;
+        public bool countWhileHidden;
+        public ShopReward[] rewards = Array.Empty<ShopReward>();
+    }
+    [Serializable]
     public sealed class GachaEntry
     {
         public string masterId;
@@ -51,6 +74,8 @@ namespace Ohajiki
     {
         [Header("試作用の所持キャラ / 本番の所持データとは別")]
         public SpiritDefinition[] catalog;
+        public MissionDefinition[] missions = Array.Empty<MissionDefinition>();
+        public LoginBonusDefinition[] loginBonuses = Array.Empty<LoginBonusDefinition>();
         [Min(12)] public int startingOwnedCount = 12;
         [Range(1, 5)] public int deckSlots = 3;
         [Header("新規プレイヤーの初期資源")]

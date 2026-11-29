@@ -101,8 +101,7 @@ public sealed class MasterWorkbook
                 if(target.Contains("..")||target.Contains(":")||target.Contains("\\"))throw new InvalidDataException("不正なシート参照です");
                 target=target.StartsWith("/")?target.TrimStart('/'):"xl/"+target;
                 var raw=new List<Row>();var data=new List<Row>();var columns=new Dictionary<string,string>(StringComparer.Ordinal);
-                // Mission authoring sheets have no runtime consumer yet.
-                bool isTable=name!="基本構成" && name!="参照テーブル" && name!="ミッション" && name!="ミッション報酬";
+                bool isTable=name!="基本構成" && name!="参照テーブル";
                 foreach(var element in ReadXml(zip.GetEntry(target)).Descendants(S+"sheetData").Elements(S+"row"))
                 {
                     int number=int.Parse((string)element.Attribute("r"),CultureInfo.InvariantCulture);
@@ -131,6 +130,17 @@ public sealed class MasterWorkbook
                         }
                         // This supplied sheet has labels, but deliberately no technical names in F/G.
                         if(name=="アイテム"){columns["minimum"]="F";columns["maximum"]="G";}
+                        // The login bonus template labels these columns but omits their technical names.
+                        if(name=="ログインボーナス")columns["repeat"]="E";
+                        if(name=="ログインボーナス報酬"){columns["bonus_id"]="C";columns["day"]="D";}
+                        if(name=="ミッション報酬")isTable=columns.ContainsKey("num");
+                        if(name=="ミッション")
+                        {
+                            // The older template contains only draft dates and no mission definitions.
+                            isTable=columns.ContainsKey("condition_id");
+                            columns["sequence"]="D";
+                            columns["count_while_hidden"]="J";
+                        }
                     }
                     if(number<=3)continue;
                     foreach(var column in columns)row.Columns.Add(column.Key,column.Value);

@@ -26,7 +26,7 @@ namespace Ohajiki
         UnityEngine.UI.Image flightCore,flightGlow;
         UnityEngine.UI.Image[] flightTail;
         TMP_Text flightNumber;
-        TMP_Text number,celebration,allClear;
+        TMP_Text number,celebration,allClear,allClearBonus;
         RectTransform allClearGroup;
         UnityEngine.UI.Image allClearRing,allClearFlash;
         Burst[] bursts;
@@ -122,6 +122,8 @@ namespace Ohajiki
             allClear.gameObject.name="AllClearText";
             allClear.textWrappingMode=TextWrappingModes.NoWrap;
             allClear.raycastTarget=false;
+            allClearBonus=Label(allClearGroup,"",new Vector2(0,-84),new Vector2(450,48),26,Color.white);
+            allClearBonus.name="AllClearBonus";
             ResetFeedback();
         }
         TMP_Text Label(Transform parent,string value,Vector2 center,Vector2 size,int fontSize,Color color)
@@ -153,9 +155,11 @@ namespace Ohajiki
         }
         public void BeginShot(bool isEnemy,Element element)
         {ResetFeedback();}
-        public void ShowAllClear()
+        public void ShowAllClear(bool enemy)
         {
             allClearAge=0;
+            string turn=enemy ? "次の敵ターン" : "次の自分のターン";
+            allClearBonus.text=$"{turn}　攻撃力×{tuning.allClearAttackMultiplier:0.##}";
             allClearGroup.gameObject.SetActive(true);
             AnimateAllClear(0);
         }
@@ -166,6 +170,7 @@ namespace Ohajiki
             float fade=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.74f,1,progress));
             allClear.rectTransform.localScale=Vector3.one*(Mathf.Lerp(.35f,1.42f,attack)-.42f*settle);
             allClear.alpha=fade;
+            allClearBonus.alpha=fade;
             float wave=Mathf.Clamp01(progress/.48f);
             allClearRing.rectTransform.localScale=Vector3.one*Mathf.Lerp(.18f,1.52f,1-(1-wave)*(1-wave));
             allClearRing.color=Alpha(gold,.86f*(1-wave)*(1-wave));

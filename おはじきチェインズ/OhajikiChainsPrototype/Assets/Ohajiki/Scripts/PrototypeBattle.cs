@@ -86,6 +86,7 @@ namespace Ohajiki
             actingSpirit = PlayerCard; Phase = BattlePhase.Ready; phaseTime = 0;
             View.AnimateAction(Phase,0,actingSpirit,Simulation.Position,false);
             View.ClearShotEffects();View.ClearWarpArrivals(); View.SetShotHint(); Refresh();
+            View.PulseMatchingCharges(Simulation,PlayerCard.element);
         }
         void PrepareEnemyCard()
         {
@@ -96,6 +97,7 @@ namespace Ohajiki
         {
             if(View.OverlayVisible || paused || Phase != BattlePhase.Ready || slot < 0 || slot >= SpiritDeck.HandSize) return;
             SelectedSlot = slot; actingSpirit = PlayerCard; shotGesture = ShotGesture.Idle; View.HideAim(); Refresh();
+            View.PulseMatchingCharges(Simulation,PlayerCard.element);
         }
         public bool Shoot(Vector2 direction)
         {
@@ -103,6 +105,7 @@ namespace Ohajiki
             actingSpirit = PlayerCard;
             if(!Simulation.Launch(direction,actingSpirit,State.Player.SpeedMultiplier)) return false;
 
+            View.EndSelectionPulse();
             State.BeginShot(false,actingSpirit);
             State.Player.Element = actingSpirit.element; enemyActing = false; showChain = true;
             View.Feedback.BeginShot(false,actingSpirit.element);
@@ -168,7 +171,7 @@ namespace Ohajiki
                     Enter(BattlePhase.DamageFlight);break;
                 case BattlePhase.DamageFlight:
                     // One authoritative settlement on arrival, synchronized with the impact UI.
-                    LastAction=State.ResolveNormal(enemyActing,actingSpirit,Simulation.Collected,Simulation.Matched,tuning,Simulation.DamageWeight);
+                    LastAction=State.ResolveNormal(enemyActing,actingSpirit,Simulation.Collected,Simulation.Matched,tuning,Simulation.WeightedContacts);
                     View.ShowNormalImpact(LastAction);
                     Enter(BattlePhase.NormalImpact);break;
                 case BattlePhase.NormalImpact:
@@ -199,6 +202,7 @@ namespace Ohajiki
             }
             Phase = phase; phaseTime = 0;
             View.AnimateAction(phase,0,actingSpirit,Simulation.Position,enemyActing); Refresh();
+            if (phase == BattlePhase.Ready) View.PulseMatchingCharges(Simulation,PlayerCard.element);
         }
         void StartEnemyShot()
         {
@@ -309,12 +313,12 @@ namespace Ohajiki
         }
         int CurrentNormalDamage() => BattleRules.ContactDamage(
             actingSpirit.Attack * (enemyActing ? State.Enemy.AttackMultiplier : State.Player.AttackMultiplier),
-            Simulation.DamageWeight,actingSpirit.element,
+            Simulation.WeightedContacts,actingSpirit.element,
             enemyActing?State.Player.Element:State.Enemy.Element,tuning);
         void OnAllCleared()
         {
             State.RecordAllClear();
-            View.Feedback.ShowAllClear();
+            View.Feedback.ShowAllClear(Simulation.EnemySide);
         }
         void OnTrapTriggered(bool enemyOwner,int rawDamage)
         {

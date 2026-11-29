@@ -475,7 +475,7 @@ namespace Ohajiki
             var levelPanel=battle.View.GetComponentsInChildren<RectTransform>().FirstOrDefault(rect=>rect.name=="EffectLevel");
             Check(levelPanel!=null,"left skill level panel visible");
             var levelTexts=levelPanel.GetComponentsInChildren<TMP_Text>();
-            Check(levelTexts.Length==2 && levelTexts.Any(text=>text.text=="ノーマルスキル") &&
+            Check(levelTexts.Any(text=>text.text.EndsWith("あと2個")) && levelTexts.Any(text=>text.text=="ノーマルスキル") &&
                 levelTexts.Any(text=>text.text=="LV2"),"left panel shows normal skill and LV2");
             CheckLevelTextLayout(levelTexts);
             feedback.Contact(fixture.Charges[0].Position,battle.PlayerCard.element,true,33,1,2500);
@@ -505,6 +505,9 @@ namespace Ohajiki
             Check(FindObjectsByType<AudioSource>(FindObjectsSortMode.None).Length==0,"silent battle");
             // Session loadouts are cloned. This fixture does not edit the user's spirit assets.
             battle.PlayerCard.skill=Skill.Attack;battle.PlayerCard.skillPower=new[]{70f};
+            // Keep one contact large enough to show both guard reduction and remaining HP damage.
+            battle.PlayerCard.baseAttack=300;
+            battle.EnemyCard.baseAttack=300;
             battle.State.Enemy.SetGuard(.25f,2,true);
             battle.State.Player.SetGuard(5,2,false);
             int enemyHp=battle.State.Enemy.Hp,playerHp=battle.State.Player.Hp;
@@ -513,8 +516,9 @@ namespace Ohajiki
             // Use the actual resting layout; RectTransform can round authored coordinates.
             var playerHpBarHome=playerHpBar.anchoredPosition;var enemyHpBarHome=enemyHpBar.anchoredPosition;
             Debug.Log($"HP BAR BASELINES player=({playerHpBarHome.x:R},{playerHpBarHome.y:R}) enemy=({enemyHpBarHome.x:R},{enemyHpBarHome.y:R})");
-            Debug.Log("FEEDBACK BUILD: flight-arrival HP settlement, target HP bar shake only, damage UI 500 damage/+10% max1.5, linear contact growth="+tuning.contactAttackFactor+", damageColorStep="+feedback.DamageColorStep);
+            Debug.Log("FEEDBACK BUILD: flight-arrival HP settlement, target HP bar shake only, damage UI 500 damage/+10% max1.5, contact damage factor="+tuning.contactAttackFactor+", damageColorStep="+feedback.DamageColorStep);
             Capture("01-ready");yield return null;
+            PlaceContact(0,new Vector2(100,450).normalized);
             Check(battle.Shoot(new Vector2(100,450)),"launch");
             Check(battle.View.Feedback.DamageCounterVisible,"damage bank appears on shot");
             bool pausedOnce=false,pausedImpact=false,sawEffects=false;int shakenSides=0;
@@ -537,10 +541,10 @@ namespace Ohajiki
                     {
                         var actor=enemy?battle.EnemyCard:battle.PlayerCard;
                         var source=enemy?battle.State.Enemy:battle.State.Player;
-                        int raw=BattleRules.ContactDamage(actor.Attack*source.AttackMultiplier,battle.Simulation.DamageWeight,actor.element,target.Element,tuning);
+                        int raw=BattleRules.ContactDamage(actor.Attack*source.AttackMultiplier,battle.Simulation.WeightedContacts,actor.element,target.Element,tuning);
                         Check(raw>target.MitigatedDamage(raw) && feedback.DisplayedDamage==raw &&
                             flying.gameObject.activeInHierarchy && flying.text==raw.ToString("N0"),
-                            "guard leaves the visible total and the flying damage number at full strength");
+                            $"guarded flight raw={raw}, mitigated={target.MitigatedDamage(raw)}, displayed={feedback.DisplayedDamage}, flying={flying.text}, visible={flying.gameObject.activeInHierarchy}");
                     }
                 }
                 if(phase==BattlePhase.DamageFlight || phase==BattlePhase.NormalImpact || phase==BattlePhase.CutIn)
@@ -589,7 +593,7 @@ namespace Ohajiki
                     contacts=battle.Simulation.Collected;
                     Check(battle.View.Feedback.ContactCount==contacts,"contact count");
                     Check(battle.View.Feedback.DisplayedDamage==battle.View.Feedback.DamageTarget,"real shot displays cumulative damage immediately");
-                    Check(battle.View.Feedback.DamageTarget==BattleRules.ContactDamage(battle.PlayerCard.Attack*battle.State.Player.AttackMultiplier,battle.Simulation.DamageWeight,battle.PlayerCard.element,battle.State.Enemy.Element,tuning),"damage counter");
+                    Check(battle.View.Feedback.DamageTarget==BattleRules.ContactDamage(battle.PlayerCard.Attack*battle.State.Player.AttackMultiplier,battle.Simulation.WeightedContacts,battle.PlayerCard.element,battle.State.Enemy.Element,tuning),"damage counter");
                     sawEffects|=battle.View.Feedback.ActiveBursts>0;
                     if(!pausedOnce)
                     {
@@ -608,7 +612,11 @@ namespace Ohajiki
                     phases.Add(phase);prior=phase;Debug.Log($"FEEDBACK PHASE {phase} player={battle.State.Player.Hp} enemy={battle.State.Enemy.Hp} pending={battle.State.ActionPending}");
                     if(phase==BattlePhase.CutIn)Debug.Log($"HP BAR REST playerError={Vector2.Distance(playerHpBar.anchoredPosition,playerHpBarHome):R} enemyError={Vector2.Distance(enemyHpBar.anchoredPosition,enemyHpBarHome):R} UI units");
                     if(phase==BattlePhase.EnemyThinking)Check(!battle.View.Feedback.DamageCounterVisible,"enemy waiting hides damage bank");
-                    if(phase==BattlePhase.EnemyShot)Check(battle.View.Feedback.DamageCounterVisible,"enemy shot shows damage bank");
+                    if(phase==BattlePhase.EnemyShot)
+                    {
+                        PlaceContact(0,battle.Simulation.Velocity.normalized);
+                        Check(battle.View.Feedback.DamageCounterVisible,"enemy shot shows damage bank");
+                    }
                     if(phase==BattlePhase.NormalImpact || phase==BattlePhase.CutIn)
                     {
                         Check(battle.State.ActionPending,"pending normal action");
@@ -653,7 +661,7 @@ namespace Ohajiki
             {
                 float oldDeceleration=tuning.deceleration;
                 float fastest=tuning.playerDeck.Concat(tuning.enemyDeck).Max(card=>card.Speed);
-                tuning.deceleration=fastest/1.5f;
+                tuning.deceleration=fastest*ShotSimulation.BoardSpeedMultiplier/1.5f;
                 yield return CheckFullyGuardedNormalHit();
                 yield return CheckDeferredDefeat(false);
                 yield return CheckDeferredDefeat(true);

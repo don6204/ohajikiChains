@@ -13,7 +13,7 @@ namespace Ohajiki.Tests
             tuning=Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<BattleTuning>("Assets/Ohajiki/BattleTuning.asset"));
             tuning.deceleration=1;
             tuning.specialChargeProbabilities=new float[6];
-            spirit=ScriptableObject.CreateInstance<SpiritDefinition>();spirit.baseSpeed=600;
+            spirit=ScriptableObject.CreateInstance<SpiritDefinition>();spirit.baseSpeed=60; // Keep the board fixtures at 600 units/s.
         }
         [TearDown] public void Cleanup(){Object.DestroyImmediate(spirit);Object.DestroyImmediate(tuning);}
         ShotSimulation ClearBoard(bool enemy=false)
@@ -52,9 +52,7 @@ namespace Ohajiki.Tests
         {
             var sim=ClearBoard(enemy);Assert.IsTrue(sim.Charges.All(c=>!c.Active));
             Assert.AreEqual(64,sim.Collected);Assert.AreEqual(64,sim.Matched);Assert.AreEqual(64,sim.WeightedContacts);
-            double expected=0,hit=1;
-            for(int i=0;i<64;i++){expected+=hit;hit+=tuning.contactAttackFactor;}
-            Assert.AreEqual(expected,sim.DamageWeight,1e-6,"missile cascade shares the shot hit index");
+            Assert.AreEqual(320,BattleRules.ContactDamage(100,sim.WeightedContacts,Element.Fire,Element.Fire,tuning));
             sim.Tick(.1f);Assert.AreEqual(1,sim.AllClearCount);Assert.AreEqual(1,sim.ResetCount);
         }
         [TestCase(false)] [TestCase(true)]
@@ -125,49 +123,41 @@ namespace Ohajiki.Tests
             Assert.AreEqual(1, sim.Collected);
             Assert.IsTrue(sim.Charges[1].Active);
         }
-        [Test] public void MovingShotRefillsAfterFiveSecondsWithoutLosingItsAccumulatedAttack()
+        [TestCase(false)] [TestCase(true)]
+        public void AllClearKeepsBoardEmptyUntilActionEnds(bool enemy)
         {
-            var sim=ClearBoard();sim.Tick(4.98f);
-            Assert.AreEqual(1,sim.ResetCount);Assert.IsTrue(sim.AwaitingAllClearRefill);
-            float speed=sim.Velocity.magnitude;
-            sim.Tick(.04f);
-            Assert.AreEqual(2,sim.ResetCount);Assert.IsTrue(sim.Moving);Assert.IsFalse(sim.AwaitingAllClearRefill);
-            Assert.IsTrue(sim.Charges.Any(c=>c.Active));
-            Assert.GreaterOrEqual(sim.Collected,64);Assert.GreaterOrEqual(sim.Matched,64);Assert.GreaterOrEqual(sim.WeightedContacts,64);
-            double expected=0,hit=1;
-            for(int i=0;i<sim.Collected;i++){expected+=hit;hit+=tuning.contactAttackFactor;}
-            Assert.AreEqual(expected,sim.DamageWeight,1e-6,"refill keeps every earlier hit multiplier");
-            Assert.That(sim.Velocity.magnitude,Is.InRange(speed-.05f,speed+.001f));
-        }
-        [Test] public void AnotherAllClearStartsAFreshFiveSecondWaitInTheSameShot()
-        {
-            var sim=ClearBoard();sim.Tick(5.02f);Assert.AreEqual(2,sim.ResetCount);
-            foreach(var charge in sim.Charges)charge.Active=false;
-            var last=sim.Charges[0];last.Active=true;last.Special=SpecialCharge.None;
-            last.Position=sim.Position+sim.Velocity.normalized*2;
-            sim.Tick(.001f);Assert.AreEqual(2,sim.AllClearCount);
-            sim.Tick(4.98f);Assert.AreEqual(2,sim.ResetCount);
-            sim.Tick(.04f);Assert.AreEqual(3,sim.ResetCount);
+            var sim=ClearBoard(enemy);
+            var damage=sim.WeightedContacts;
+            sim.Tick(8);
+            Assert.IsTrue(sim.Moving);
+            Assert.AreEqual(1,sim.ResetCount);
+            Assert.IsTrue(sim.Charges.All(c=>!c.Active));
+            Assert.AreEqual(1,sim.AllClearCount);
+            Assert.AreEqual(64,sim.Collected);
+            Assert.AreEqual(damage,sim.WeightedContacts);
+            sim.CancelShot();
+            sim.ResetBoard();
+            Assert.IsTrue(sim.Charges.All(c=>c.Active));
         }
         [Test] public void CancelledShotNeverRunsThePendingRefill()
         {
             var sim=ClearBoard();sim.Tick(2);sim.CancelShot();sim.Tick(6);
-            Assert.AreEqual(1,sim.ResetCount);Assert.IsFalse(sim.AwaitingAllClearRefill);
+            Assert.AreEqual(1,sim.ResetCount);Assert.IsFalse(sim.ClearedThisShot);
             sim.ResetBoard();Assert.IsTrue(sim.Charges.All(c=>c.Active));
             Assert.IsTrue(sim.Launch(Vector2.up*300,spirit));sim.Tick(.1f);Assert.AreEqual(2,sim.ResetCount);
         }
         [Test] public void NaturallyStoppedShotDoesNotRefillAtTheFiveSecondBoundary()
         {
             var sim=ClearBoard();
-            tuning.deceleration=spirit.Speed;
+            tuning.deceleration=sim.Velocity.magnitude;
             sim.Tick(6);
-            Assert.IsFalse(sim.Moving);Assert.AreEqual(1,sim.ResetCount);Assert.IsFalse(sim.AwaitingAllClearRefill);
+            Assert.IsFalse(sim.Moving);Assert.AreEqual(1,sim.ResetCount);Assert.IsFalse(sim.ClearedThisShot);
         }
-        [Test] public void NoSimulationTimeLeavesThePendingTimerUnchanged()
+        [Test] public void NoSimulationTimeLeavesAllClearAgeUnchanged()
         {
-            var sim=ClearBoard();sim.Tick(2);float age=sim.AllClearWaitSeconds;
+            var sim=ClearBoard();sim.Tick(2);float age=sim.SecondsSinceAllClear;
             sim.Tick(0);sim.Tick(float.NaN);sim.Tick(-1);
-            Assert.AreEqual(age,sim.AllClearWaitSeconds);Assert.AreEqual(1,sim.ResetCount);
+            Assert.AreEqual(age,sim.SecondsSinceAllClear);Assert.AreEqual(1,sim.ResetCount);
         }
         [Test] public void OneRemainingChargePreventsAnAllClear()
         {
@@ -176,7 +166,7 @@ namespace Ohajiki.Tests
             sim.Charges[0].Active=true;sim.Charges[0].Position=sim.Position+Vector2.up*5;
             sim.Charges[63].Active=true;
             Assert.IsTrue(sim.Launch(Vector2.up*300,spirit));sim.Tick(.001f);
-            Assert.AreEqual(1,sim.Collected);Assert.AreEqual(0,sim.AllClearCount);Assert.IsFalse(sim.AwaitingAllClearRefill);
+            Assert.AreEqual(1,sim.Collected);Assert.AreEqual(0,sim.AllClearCount);Assert.IsFalse(sim.ClearedThisShot);
         }
     }
 }

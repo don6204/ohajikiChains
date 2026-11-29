@@ -5,9 +5,6 @@ namespace Ohajiki
 {
     public static class BattleRules
     {
-        // First contact is full attack; subsequent contacts add the configured rate linearly.
-        public static double HitDamageMultiplier(int hitNumber,double increment=.05)=>hitNumber<=0?0:1+(hitNumber-1)*increment;
-        public static double ContactWeight(int contacts,double increment=.05)=>contacts<=0?0:contacts+contacts*(contacts-1d)*increment*.5;
         // Keep long combos monotone at the integer HP representation limit.
         public static int RoundDamage(double amount)=>amount<=0?0:amount>=int.MaxValue?int.MaxValue:(int)Math.Round(amount,MidpointRounding.ToEven);
         public static int EffectLevel(int count, BattleTuning tuning)
@@ -24,11 +21,11 @@ namespace Ohajiki
         public static int ContactDamage(int attack, int contacts, Element element, Element target, BattleTuning tuning) =>
             ContactDamage((float)attack, contacts, element, target, tuning);
         public static int ContactDamage(float attack,int contacts,Element element,Element target,BattleTuning tuning)=>
-            ContactDamage(attack,ContactWeight(contacts,tuning.contactAttackFactor),element,target,tuning);
-        // damageWeight already includes each contact's own boost and hit multiplier.
+            ContactDamage(attack,(double)contacts,element,target,tuning);
+        // Sum each projectile's boost at collection time, then round the cumulative damage once.
         public static int ContactDamage(float attack,double damageWeight,Element element,Element target,BattleTuning tuning)=>
             attack<=0 || damageWeight<=0?0:
-            RoundDamage(attack*damageWeight*Affinity(element,target,tuning));
+            RoundDamage(attack*damageWeight*Affinity(element,target,tuning)*tuning.contactAttackFactor);
         public static int TotalHp(SpiritDefinition[] spirits)
         { int hp = 0; foreach (var spirit in spirits) hp += spirit.Hp; return hp; }
     }
@@ -190,7 +187,7 @@ namespace Ohajiki
             return ResolveSkill();
         }
         public ActionResult ResolveNormal(bool enemy, SpiritDefinition spirit, int contacts, int matched, BattleTuning tuning) =>
-            ResolveNormal(enemy, spirit, contacts, matched, tuning, BattleRules.ContactWeight(contacts,tuning.contactAttackFactor));
+            ResolveNormal(enemy, spirit, contacts, matched, tuning, (double)contacts);
         // Legacy model API; the game controller now settles at damage-flight arrival instead.
         // Cumulative mitigation preserves one action's
         // fixed guard budget and percentage rounding instead of charging them per hit.

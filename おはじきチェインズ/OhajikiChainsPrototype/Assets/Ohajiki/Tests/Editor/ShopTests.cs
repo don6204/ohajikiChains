@@ -52,6 +52,34 @@ namespace Ohajiki.Tests
             quote=Shop.Prepare("power",out _);Assert.IsTrue(Shop.Confirm(quote,out _));Assert.IsFalse(Shop.Confirm(quote,out _));
             Assert.AreEqual(4500,session.Progress.Coins);Assert.AreEqual(21,session.MaterialCount(0));
         }
+        [Test] public void BulkExchangeChargesAndGrantsTheConfirmedQuantityOnce()
+        {
+            var power=Shop.Find("power");
+            Assert.AreEqual(10,Shop.MaximumQuantity(power));
+            power.purchaseLimit=4;power.limitPeriod=ShopLimitPeriod.Daily;
+            Assert.AreEqual(4,Shop.MaximumQuantity(power));
+            Assert.IsNull(Shop.Prepare("power",out _,5));
+            var quote=Shop.Prepare("power",out _,3);
+            Assert.IsTrue(Shop.Confirm(quote,out _));
+            Assert.AreEqual(3500,session.Progress.Coins);
+            Assert.AreEqual(23,session.MaterialCount(0));
+            Assert.AreEqual(1,Shop.Remaining(power));
+            Assert.IsFalse(Shop.Confirm(quote,out _));
+            Assert.IsNull(Shop.Prepare("gems",out _,2));
+        }
+        [Test] public void BulkExchangeRechecksFundsAndInventoryCapacity()
+        {
+            var power=Shop.Find("power");
+            var quote=Shop.Prepare(power.id,out _,4);
+            session.Progress.TrySpendCoins(4000);
+            Assert.IsFalse(Shop.Confirm(quote,out _));
+            Assert.AreEqual(1000,session.Progress.Coins);
+            Assert.AreEqual(20,session.MaterialCount(0));
+            session.ApplyShop(ShopCurrency.SimulatedYen,0,new[]{R(ShopRewardKind.FirePower,int.MaxValue-21)},out _);
+            Assert.AreEqual(1,Shop.MaximumQuantity(power));
+            Assert.IsNull(Shop.Prepare(power.id,out _,2));
+            Assert.IsNull(Shop.Prepare(power.id,out _,0));
+        }
         [Test] public void CashSimulationGrantsSpecifiedGemsWithoutDebitingGameCurrency()
         {
             Buy("gems");Assert.AreEqual(180,session.Gems);Assert.AreEqual(5000,session.Progress.Coins);
@@ -134,7 +162,7 @@ namespace Ohajiki.Tests
         }
         [Test] public void SquareCornerContactReflectsOnABoxFaceAndCollectsOnlyOnce()
         {
-            var spirit=home.catalog[0];spirit.baseSpeed=100;
+            var spirit=home.catalog[0];spirit.baseSpeed=10; // Advance one board unit before testing the collision normal.
             float contactDistance=battle.shotRadius+battle.chargeRadius;
             var cornerOffset=new Vector2(contactDistance*.85f,contactDistance+.5f);
             var sim=new ShotSimulation(battle);foreach(var charge in sim.Charges)charge.Active=false;

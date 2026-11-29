@@ -174,6 +174,30 @@ public static class MasterDataImporter
             ApplyCharges(book,data.battle,stage,textureDirectory,textures);
             ApplyQuests(book,data,npcs,spirits);
             ApplyGacha(book,data,spirits);
+            data.home.loginBonuses=ReadLoginBonuses(book,data.home.catalog);
+            if(book.Sheets.TryGetValue("ミッション",out var missions))
+                data.home.missions=missions.Select(row=>new MissionDefinition {
+                    id=row.Required("id"), group=row.Int("number",0), sequence=row.Int("sequence",1),
+                    category=row.Int("category_id",0,3), title=DisplayText(row.Required("name")),
+                    description=DisplayText(row.Get("description")), condition=row.Int("condition_id",0),
+                    target=row.Int("count_max",1), countWhileHidden=row.Bool("count_while_hidden"),
+                    availableFrom=book.Date(row,"day_start"), availableUntil=book.Date(row,"day_end")
+                }).ToArray();
+            if(book.Sheets.TryGetValue("ミッション報酬",out var rewardRows))
+            {
+                var definitions=data.home.missions.ToDictionary(m=>m.id,StringComparer.Ordinal);
+                var itemRows=book.Index("アイテム");
+                foreach(var group in rewardRows.GroupBy(r=>r.Required("mission_id")))
+                {
+                    var mission=Require(definitions,group.Key,group.First(),"mission_id");
+                    mission.rewards=group.Select(row=>{
+                        row.Int("item_type",0,0);
+                        string itemId=row.Required("item_id");
+                        Require(itemRows,itemId,row,"item_id");
+                        return new ShopReward {kind=Require(Items,itemId,row,"item_id"),amount=row.Int("num",1)};
+                    }).ToArray();
+                }
+            }
             if(!data.home.Validate(out string error)||!data.battle.Validate(out error)||!data.constants.Validate(out error))throw new InvalidDataException(error);
             if(data.constants.entries.Any(e=>e.id=="PlayerProgress.initialRank"&&e.value>data.battle.maxRank))throw new InvalidDataException("初期ランクが最大ランクを超えています");
             if(hash!=Hash(path))throw new IOException("検証中にMasterData.xlsxが変更されました。保存後に再実行してください。");
@@ -184,6 +208,60 @@ public static class MasterDataImporter
     static void RequireUniqueOrder(MasterWorkbook.Row[] rows)
     {
         if(rows.GroupBy(r=>r.Int("number",1)).Any(g=>g.Count()>1))throw new InvalidDataException(rows[0].Sheet+": 同じグループの番号が重複しています");
+    }
+    static LoginBonusDefinition[] ReadLoginBonuses(MasterWorkbook book,SpiritDefinition[] catalog)
+    {
+        if(!book.Sheets.TryGetValue("ログインボーナス",out var definitions))
+            return Array.Empty<LoginBonusDefinition>();
+        var bonuses=new Dictionary<string,LoginBonusDefinition>(StringComparer.Ordinal);
+        foreach(var row in definitions)
+        {
+            // Reserved IDs can carry draft dates before the bonus is authored.
+            if(row.Get("type")==null && row.Get("name")==null && row.Get("repeat")==null)continue;
+            var bonus=new LoginBonusDefinition {
+                id=row.Required("id"),title=DisplayText(row.Required("name")),type=row.Int("type",0,2),
+                availableFrom=book.Date(row,"day_start"),availableUntil=book.Date(row,"day_end")
+            };
+            bonus.repeat=row.Get("repeat")==null ? bonus.type==0 : row.Bool("repeat");
+            if(bonus.availableFrom!=null && bonus.availableUntil!=null &&
+                string.CompareOrdinal(bonus.availableFrom,bonus.availableUntil)>=0)
+                throw row.Error("day_end","終了日時は開始日時より後にしてください");
+            bonuses.Add(bonus.id,bonus);
+        }
+        var rewards=new List<(string bonusId,LoginBonusReward reward)>();
+        var itemRows=book.Index("アイテム");
+        if(book.Sheets.TryGetValue("ログインボーナス報酬",out var rewardRows))
+        {
+            var missions=book.Sheets.ContainsKey("ミッション")?book.Index("ミッション"):null;
+            foreach(var row in rewardRows)
+            {
+                string owner=row.Required("bonus_id");
+                // The draft workbook copies mission rewards with no login day assigned.
+                if(row.Get("day")==null && !bonuses.ContainsKey(owner) && missions!=null && missions.ContainsKey(owner))continue;
+                Require(bonuses,owner,row,"bonus_id");
+                var reward=new LoginBonusReward {day=row.Int("day",1),amount=row.Int("num",1)};
+                if(row.Int("item_type",0,1)==0)
+                {
+                    string id=row.Required("item_id");
+                    Require(itemRows,id,row,"item_id");reward.kind=Require(Items,id,row,"item_id");
+                }
+                else
+                {
+                    string id=row.Required("sp_id");
+                    reward.spiritIndex=Array.FindIndex(catalog,spirit=>spirit.masterId==id);
+                    if(reward.spiritIndex<0)throw row.Error("sp_id","参照先がありません: "+id);
+                }
+                rewards.Add((owner,reward));
+            }
+        }
+        foreach(var bonus in bonuses.Values)
+        {
+            bonus.rewards=rewards.Where(r=>r.bonusId==bonus.id).Select(r=>r.reward).OrderBy(r=>r.day).ToArray();
+            var days=bonus.rewards.Select(r=>r.day).Distinct().ToArray();
+            if(days.Length==0 || days[days.Length-1]!=days.Length)
+                throw new InvalidDataException("ログインボーナス報酬: "+bonus.id+" の連番は1日目から連続して入力してください");
+        }
+        return definitions.Where(r=>bonuses.ContainsKey(r.Required("id"))).Select(r=>bonuses[r.Required("id")]).ToArray();
     }
     static void ApplyConstants(MasterWorkbook book,MasterGameData data)
     {
@@ -268,7 +346,7 @@ public static class MasterDataImporter
             row=Require(textures,reference,row,field);
             if(!row.Bool("is_frg"))return null;
             if(row.Int("type")!=(portrait?0:1))throw row.Error("type","テクスチャ種別が参照元と一致しません");
-            field="tex_pass";
+            field=row.Columns.ContainsKey("tex_file_pass")?"tex_file_pass":"tex_pass";
             reference=row.Required(field);
         }
         if(reference.StartsWith("Assets/",StringComparison.Ordinal)||Guid.TryParseExact(reference,"N",out _))
@@ -454,7 +532,7 @@ public static class MasterDataImporter
                     throw new IOException("生成アセットの再検証: "+error);
                 stage.committed=true;
                 if(oldMoved)AssetDatabase.DeleteAsset(backup);
-                string status=$"MasterData imported: {stage.Data.home.catalog.Length} spirits / {stage.Data.npcs.Length} NPC decks / {stage.Data.home.quests.quests.Length} quests / {stage.Data.home.banners.Length} gachas / SHA256 {stage.Data.sourceHash}";
+                string status=$"MasterData imported: {saved.home.catalog.Length} spirits / {saved.npcs.Length} NPC decks / {saved.home.quests.quests.Length} quests / {saved.home.banners.Length} gachas / {saved.home.missions.Length} missions / SHA256 {saved.sourceHash}";
                 Debug.Log("MASTER IMPORT PASS: "+status);return status;
             }
             catch
