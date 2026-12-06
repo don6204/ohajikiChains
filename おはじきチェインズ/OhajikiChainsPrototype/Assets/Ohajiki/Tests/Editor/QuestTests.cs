@@ -76,10 +76,38 @@ namespace Ohajiki.Tests
             int gems=session.Gems;session.CompleteQuest(run,true,tuning);Assert.AreEqual(gems+1,session.Gems);
             Assert.AreEqual(2,session.Level(0));Assert.AreEqual(1,session.Level(12));
         }
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ResultReportsTheCommittedRankChangeOnce(bool masterRewards)
+        {
+            var quest=quests.Find("main_01");
+            quest.useMasterRewards=masterRewards;
+            quest.masterRewards=Array.Empty<QuestRewardEntry>();
+            tuning.maxRank=3;
+            tuning.rankTwoExperience=5;
+            tuning.rankBands=new[]{new RankBand(3,5,0)};
+            quest.experience=10;
+
+            var run=Begin(quest.id);
+            var receipt=session.CompleteQuest(run,true,tuning);
+            Assert.AreEqual(1,receipt.RankBefore);
+            Assert.AreEqual(3,receipt.RankAfter);
+            Assert.IsTrue(receipt.RankedUp);
+            Assert.IsNull(session.CompleteQuest(run,true,tuning));
+            Assert.AreEqual(10,session.Progress.TotalExperience);
+
+            var capped=session.CompleteQuest(Begin(quest.id),true,tuning);
+            Assert.AreEqual(3,capped.RankBefore);
+            Assert.AreEqual(3,capped.RankAfter);
+            Assert.IsFalse(capped.RankedUp);
+        }
         [Test] public void DefeatAndAbandonDoNotRewardOrUnlock()
         {
             long xp=session.Progress.TotalExperience,coins=session.Progress.Coins;int gems=session.Gems;
-            var run=Begin("challenge_01");session.CompleteQuest(run,false,tuning);
+            var run=Begin("challenge_01");var defeat=session.CompleteQuest(run,false,tuning);
+            Assert.AreEqual(session.Progress.Rank,defeat.RankBefore);
+            Assert.AreEqual(defeat.RankBefore,defeat.RankAfter);
+            Assert.IsFalse(defeat.RankedUp);
             Assert.IsFalse(session.IsCleared(run.Quest.id));Assert.IsFalse(session.QuestAvailable("challenge_02",out _));
             run=Begin("event_01");session.AbandonQuest(run);Assert.IsNull(session.CompleteQuest(run,true,tuning));
             Assert.AreEqual(xp,session.Progress.TotalExperience);Assert.AreEqual(coins,session.Progress.Coins);Assert.AreEqual(gems,session.Gems);

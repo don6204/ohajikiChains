@@ -88,6 +88,49 @@ namespace Ohajiki
             Debug.Log("MISSION REWARDS PASS: four login milestones, single/bulk payout, free/paid wallets and persisted claims.");
         }
 
+        IEnumerator VerifyRankUp(Transform page, int before, int after, bool skip)
+        {
+            var rank=page.Find("RankUp");
+            var next=page.Find("Button_つぎへ").gameObject;
+            Require(rank && !rank.gameObject.activeSelf, "reward presentation starts before rank-up");
+            if(skip) Click(page,"SkipAnimation");
+            float deadline=Time.realtimeSinceStartup+8;
+            while(!rank.gameObject.activeSelf && Time.realtimeSinceStartup<deadline)
+            {
+                Require(!next.activeSelf,"next stays hidden while rewards appear");
+                yield return null;
+            }
+            Require(rank.gameObject.activeSelf && !next.activeSelf,"rank-up precedes next");
+            Require(page.Find("Rewards").GetComponentsInChildren<CanvasGroup>().All(group=>group.alpha==1),
+                "all reward rows are revealed before rank-up");
+            if(skip)
+                Click(page,"SkipAnimation");
+            else
+            {
+                var group=rank.GetComponent<CanvasGroup>();
+                var newRank=rank.Find("Announcement/NewRank");
+                var ring=newRank.Find("GoldRing").GetComponent<UnityEngine.UI.Image>();
+                Vector3 startScale=newRank.localScale;
+                bool scaled=false, captured=false;
+                while(rank.gameObject.activeSelf && Time.realtimeSinceStartup<deadline)
+                {
+                    Require(!next.activeSelf,"next is hidden throughout rank animation");
+                    scaled|=Vector3.Distance(newRank.localScale,startScale)>.01f;
+                    if(!captured && group.alpha>=.99f && scaled && Mathf.Approximately(ring.fillAmount,1) &&
+                        newRank.GetComponentInChildren<TMP_Text>().text==after.ToString())
+                    {
+                        Require(rank.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==before.ToString()),
+                            "rank announcement shows the pre-clear rank");
+                        yield return Capture("06a-rank-up",page.gameObject);
+                        captured=true;
+                    }
+                    yield return null;
+                }
+                Require(captured && scaled,"new rank visibly animates and reaches its announced value");
+            }
+            Require(!rank.gameObject.activeSelf && next.activeSelf,"finishing rank-up reveals next");
+        }
+
         IEnumerator Flow()
         {
             output=Path.GetFullPath(Path.Combine(Application.dataPath,"..","SmokeMaster"));Directory.CreateDirectory(output);
@@ -175,11 +218,14 @@ namespace Ohajiki
             yield return VerifyBattleMenu(data.home.quests.Find("QUEST0000_0003_LV0"));
             const string stageId="QUEST0000_0000_LV0";
             var stage=data.home.quests.Find(stageId);
-            long coins=app.Session.Progress.Coins;
-            int gems=app.Session.Gems;
-            for(int attempt=0;attempt<2;attempt++)
+            var progress=app.Session.Progress;
+            for(int attempt=0;attempt<4;attempt++)
             {
-                bool win=attempt==0;
+                bool win=attempt<3, rankUp=attempt<2;
+                if(rankUp)
+                    progress.Award((int)(progress.Needed(data.battle)-progress.RankExperience)-1,0,data.battle);
+                int rankBefore=progress.Rank, gems=app.Session.Gems;
+                long coins=progress.Coins;
                 app.EnterQuest(stageId);yield return null;yield return null;
                 var run=app.Session.ActiveQuestRun;
                 var battle=app.Battle;
@@ -191,25 +237,31 @@ namespace Ohajiki
                 var page=battle.View.transform.Find("Screen/Overlay/StageResult");
                 Require(page && !page.Find("Button_つぎへ").gameObject.activeSelf,"next hidden during presentation");
                 Require(page.Find("StageTitle").GetComponentInChildren<TMP_Text>().text==stage.DisplayTitle+" 結果","actual quest title");
-                if(win)
+                Require((progress.Rank>rankBefore)==rankUp,"actual award matches rank scenario");
+                if(rankUp)
+                    yield return VerifyRankUp(page,rankBefore,progress.Rank,attempt==1);
+                else if(win)
                 {
+                    Require(!page.Find("RankUp"),"clear without rank gain has no announcement");
                     Click(page,"SkipAnimation");
                     Require(app.Battle==battle && page.Find("Button_つぎへ").gameObject.activeSelf,"one tap skips without leaving");
                 }
                 else
                 {
+                    Require(!page.Find("RankUp"),"defeat has no rank announcement");
                     yield return new WaitForSecondsRealtime(2);
                     Require(page.Find("Button_つぎへ").gameObject.activeSelf,"next appears after natural completion");
                 }
                 var labels=page.GetComponentsInChildren<TMP_Text>();
                 Require(labels.Any(l=>l.text==(win?"勝利！":"敗北")) && labels.Any(l=>l.text==(win?stage.experience:0).ToString("N0")),"outcome and final EXP");
                 Require(win?labels.Any(l=>l.text=="×500"):labels.Any(l=>l.text=="獲得した報酬はありません"),"earned reward or empty state");
-                Require(app.Session.Progress.Coins==coins+500 && app.Session.Gems==gems+1,"actual rewards granted once");
+                Require(progress.Coins==coins+(win?500:0) && app.Session.Gems==gems+(attempt==0?stage.firstClearGems:0),"actual rewards granted once");
                 Require(app.Session.CompleteQuest(run,true,data.battle)==null,"no duplicate reward commit");
-                yield return Capture(win?"06-stage-result":"07-stage-defeat",battle.View.gameObject);
+                if(attempt==0 || !win)yield return Capture(win?"06-stage-result":"07-stage-defeat",battle.View.gameObject);
                 Click(page,"Button_つぎへ");yield return null;
                 Require(app.Battle==null && app.Hub.Page==HubPage.QuestList,"next returns to stage selection");
             }
+            Debug.Log("RESULT RANK PASS: natural animation, skipped rewards and rank-up, separate next tap, ordinary win and defeat.");
             Debug.Log("MASTER SMOKE PASS: imported snapshot, 25 spirits including Fukutenjin, 25 NPC decks and quests, null art/cleanse, skills, constants, weighted gachas/prices, NPC level50, rewards and idempotency.");
             Application.Quit(0);
         }

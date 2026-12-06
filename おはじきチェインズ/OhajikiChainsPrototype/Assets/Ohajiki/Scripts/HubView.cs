@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using TMPro;
 using UnityEngine;
@@ -30,7 +29,6 @@ namespace Ohajiki
         RectTransform screen,content,modal;
 
         UnityEngine.UI.Button[] navigation;
-        List<int> draft;
         int elementFilter=-1,rarityFilter,sort,selectedSpirit,selectedMaterial,quantity=1,selectedBanner;
         int lastWidth,lastHeight;
         readonly string[] elementNames={"火","水","木","全"};
@@ -80,11 +78,7 @@ namespace Ohajiki
         public void Navigate(HubPage destination)
         {
             if(!session.HasPlayerName && HasModal)return;
-            if(GachaMovie!=null)return;
-            if(Page==HubPage.Deck && draft!=null && !draft.SequenceEqual(session.DeckCopy()) && destination!=HubPage.Deck)
-            {
-                Confirm("編集中の変更を破棄しますか？","確定していない編成は保存されません。",()=>{draft=null; Open(destination);}); return;
-            }
+            if(GachaMovie!=null || enhancementMovie)return;
             Open(destination);
         }
         void Open(HubPage destination)
@@ -97,7 +91,7 @@ namespace Ohajiki
                 gachaResult=null;
             if(destination==HubPage.Missions && Page!=destination)missionTab=NormalMissionTab;
             Page=destination;
-            if(Page==HubPage.Deck) { draft=session.DeckCopy().ToList(); elementFilter=-1; rarityFilter=0; sort=0; deckScrollPosition=1f; }
+            if(Page==HubPage.Deck) { editingDeckSlot=-1; elementFilter=-1; rarityFilter=0; sort=0; deckScrollPosition=1f; }
             Render();
         }
         public void Refresh() => Render();
@@ -112,7 +106,7 @@ namespace Ohajiki
         }
         void Render()
         {
-            if(GachaMovie!=null)return;
+            if(GachaMovie!=null || enhancementMovie)return;
             Clear(content); CloseModal();
             bool spiritPage=ConfigureSpiritLayout();
             if(!spiritPage && Page!=HubPage.Home && Page!=HubPage.Quests)
@@ -227,7 +221,7 @@ namespace Ohajiki
             }
             ui.Button(modal,"閉じる",160,125,400,72,CloseModal);
         }
-        void Confirm(string title,string body,Action yes,bool fullScreen=false,string acceptLabel="決定",string cancelLabel="戻る")
+        void Confirm(string title,string body,Action yes,bool fullScreen=false,string acceptLabel="決定",string cancelLabel="戻る",bool acceptOnRight=false)
         {
             OpenModal("Confirmation",new Color(0,0,0,.82f),fullScreen);
             bool handled=false;
@@ -243,8 +237,8 @@ namespace Ohajiki
                 var dialog=SpiritPanel(modal,"Dialog",56,458,608,364);
                 SpiritText(dialog,title,22,240,564,82,31);
                 SpiritText(dialog,body,26,126,556,98,23);
-                SpiritButton(dialog,"決定",30,30,262,76,Accept);
-                SpiritButton(dialog,"戻る",316,30,262,76,CloseModal);
+                SpiritButton(dialog,acceptLabel,acceptOnRight?316:30,30,262,76,Accept);
+                SpiritButton(dialog,cancelLabel,acceptOnRight?30:316,30,262,76,CloseModal);
                 return;
             }
             var box=SpiritPanel(modal,"Dialog",48,412,624,400);
@@ -258,6 +252,11 @@ namespace Ohajiki
             bool page=background.a>.95f;
             float height=fullScreen?screen.rect.height:screen.rect.height-PlayerStatusHeader.Height;
             CreateModalSurface(name,page?SpiritUiSkin.Paper:new Color(.19f,.24f,.21f,.65f),height,fullScreen);
+            if(Page==HubPage.Deck && !fullScreen)
+            {
+                modal.anchoredPosition=content.anchoredPosition;
+                modal.sizeDelta=content.sizeDelta;
+            }
             if(page && name!="SummonMovie")
             {
                 skin.Backdrop(modal,false);

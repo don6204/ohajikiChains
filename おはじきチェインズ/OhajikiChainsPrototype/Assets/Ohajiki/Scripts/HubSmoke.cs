@@ -7,6 +7,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using UnityEngine.Video;
 
 namespace Ohajiki
 {
@@ -47,13 +48,16 @@ namespace Ohajiki
                 (descendant?b.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==title):b.name=="Button_"+title));
             Require(button!=null,"Button missing: "+title);button.onClick.Invoke();
         }
-        IEnumerator PointerClick(string title,Vector2? normalizedPoint=null)
+        IEnumerator PointerClick(string title,Vector2? normalizedPoint=null) =>
+            PointerClickControl("Button_" + title, normalizedPoint);
+
+        IEnumerator PointerClickControl(string title,Vector2? normalizedPoint=null)
         {
             // GraphicRaycaster only considers graphics that have been registered and rendered.
             yield return null;
             yield return new WaitForEndOfFrame();
             Canvas.ForceUpdateCanvases();
-            var button = app.GetComponentsInChildren<Button>().Single(b => b.IsInteractable() && b.name == "Button_" + title);
+            var button = app.GetComponentsInChildren<Button>().Single(b => b.IsInteractable() && b.name == title);
             var rect = (RectTransform)button.transform;
             var point = normalizedPoint.HasValue ? Rect.NormalizedToPoint(rect.rect,normalizedPoint.Value) : rect.rect.center;
             var pointer = new PointerEventData(EventSystem.current) {
@@ -109,14 +113,62 @@ namespace Ohajiki
         void VerifySpiritShell()
         {
             var hub=app.Hub;
+            if(hub.HasFullScreenModal)return;
             bool landing=hub.Page==HubPage.Spirits;
             if(!landing && hub.Page!=HubPage.Deck && hub.Page!=HubPage.UpgradeList &&
                 hub.Page!=HubPage.UpgradeDetail && hub.Page!=HubPage.Materials && hub.Page!=HubPage.Evolution)return;
             var screen=hub.transform.Find("HomeScreen");
-            Require(screen.Find("Footer").gameObject.activeSelf==landing,"navigation follows the spirit page layout");
+            Require(screen.Find("Footer").gameObject.activeSelf==(landing || hub.Page==HubPage.Deck),"navigation follows the spirit page layout");
             var grove=screen.Find("PageContent").GetComponentsInChildren<Image>().Single(i=>i.name=="GreatTreePlaza");
             Require(grove.sprite==Resources.Load<Sprite>("UI/SpiritGrove") && grove.sprite!=null && !grove.raycastTarget,
                 "great tree plaza is visible behind the interactive spirit controls");
+        }
+        IEnumerator VerifyEnhancementPresentation(int spiritId,int material,int amount,bool skip)
+        {
+            var hub=app.Hub;
+            var session=app.Session;
+            int before=session.Level(spiritId);
+            int after=before+amount*session.MaterialLevelGain;
+            int remainingItems=session.MaterialCount(material)-amount;
+            long remainingMedals=session.Progress.Coins-session.UpgradeCost(spiritId,amount);
+            void VerifyPayment() => Require(session.Level(spiritId)==after &&
+                session.MaterialCount(material)==remainingItems && session.Progress.Coins==remainingMedals,
+                "enhancement updates the spirit and spends the confirmed materials and medals exactly once");
+
+            yield return PointerClick("強化");
+            var confirm=hub.GetComponentsInChildren<Button>().Single(b=>b.IsInteractable() && b.name=="Button_決定").onClick;
+            yield return PointerClick("決定");
+            confirm.Invoke(); // Duplicate delivery of the same acceptance must be harmless.
+            VerifyPayment();
+            var movie=hub.transform.Find("HomeScreen/EnhancementMovie");
+            Require(movie!=null && movie.gameObject.activeInHierarchy && hub.HasFullScreenModal,"successful upgrade opens the movie");
+            Transform Result() => movie.GetComponentsInChildren<RectTransform>().FirstOrDefault(r=>r.name=="EnhancementResult");
+            Require(Result()==null,"results wait until the movie finishes");
+            if(skip)
+            {
+                yield return PointerClick("スキップ");
+            }
+            else
+            {
+                var player=movie.GetComponentInChildren<VideoPlayer>();
+                Require(player!=null,"enhancement uses a movie player");
+                float playbackDeadline=Time.realtimeSinceStartup+12;
+                while(player && (!player.isPlaying || player.frame<1 || player.time<1.2) &&
+                      Time.realtimeSinceStartup<playbackDeadline)yield return null;
+                Require(player && player.isPlaying && player.frame>0 && player.texture!=null,
+                    "the enhancement movie decodes and displays moving frames");
+                yield return Capture("06-enhancement-movie");
+            }
+            float resultDeadline=Time.realtimeSinceStartup+10;
+            while(Result()==null && Time.realtimeSinceStartup<resultDeadline)yield return null;
+            var result=Result();
+            Require(result!=null,"enhancement results appear after "+(skip?"skipping":"natural playback"));
+            var readouts=result.GetComponentsInChildren<TMP_Text>().Select(t=>t.text.Replace(" ","")).ToArray();
+            Require(readouts.Contains("Lv"+before) && readouts.Contains("Lv"+after),"enhancement shows both actual levels");
+            if(!skip)yield return Capture("06-enhancement-result");
+            yield return PointerClick("つぎへ");
+            Require(!hub.HasModal && hub.Page==HubPage.UpgradeList,"continue returns to the enhancement roster");
+            VerifyPayment();
         }
         void VerifyLandingDeck()
         {
@@ -165,6 +217,55 @@ namespace Ohajiki
                     "a magnified, undistorted region of the source fills the face window: "+spirit.masterId);
             }
         }
+        static Rect ScreenBounds(RectTransform transform)
+        {
+            var corners = new Vector3[4];
+            transform.GetWorldCorners(corners);
+            var min = RectTransformUtility.WorldToScreenPoint(null, corners[0]);
+            var max = RectTransformUtility.WorldToScreenPoint(null, corners[2]);
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
+        IEnumerator VerifyUpgradeLayout(ScrollRect grid, int[] spirits)
+        {
+            Canvas.ForceUpdateCanvases();
+            var page = app.Hub.transform.Find("HomeScreen/PageContent");
+            var items = ScreenBounds((RectTransform)page.Find("EnhancementItems"));
+            var roster = ScreenBounds((RectTransform)page.Find("OwnedSpirits"));
+            var action = ScreenBounds((RectTransform)page.Find("Button_強化"));
+            Require(items.yMin >= roster.yMax && roster.Overlaps(action),
+                "enhancement items are above the roster and the enhance button overlaps its panel");
+
+            var bar = grid.verticalScrollbar;
+            Require(bar != null && bar.IsInteractable() && bar.handleRect != null && bar.handleRect.gameObject.activeInHierarchy,
+                "upgrade inventory has an interactive scrollbar");
+            Require(grid.content.rect.height > grid.viewport.rect.height, "upgrade fixture has a scrollable last row");
+            bar.value = 0;
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(grid.verticalNormalizedPosition < .01f, "scrollbar reaches the end of the inventory");
+            var viewport = ScreenBounds(grid.viewport);
+            int lastRow = (spirits.Length - 1) / 4 * 4;
+            foreach (int id in spirits.Skip(lastRow))
+            {
+                var card = ScreenBounds((RectTransform)grid.content.Find("Spirit_" + id));
+                Require(card.yMin >= viewport.yMin - 1 && card.yMax <= viewport.yMax + 1 && !action.Overlaps(card),
+                    "last inventory row is fully visible above the enhance button");
+            }
+            yield return Capture("06-upgrade-list-end");
+            bar.value = 1;
+            yield return null;
+        }
+
+        void VerifyConfirmationOrder()
+        {
+            var buttons = app.Hub.GetComponentsInChildren<Button>().Where(b => b.IsInteractable());
+            var back = buttons.Single(b => b.name == "Button_戻る");
+            var accept = buttons.Single(b => b.name == "Button_決定");
+            Require(ScreenBounds((RectTransform)back.transform).xMax <= ScreenBounds((RectTransform)accept.transform).xMin,
+                "confirmation shows Back on the left and Accept on the right");
+        }
+
         IEnumerator VerifyBattleHandInput()
         {
             var battle = app.Battle;
@@ -617,6 +718,22 @@ namespace Ohajiki
             Click("戻る");Require(!hub.HasModal && hub.Page==HubPage.Spirits,"catalog returns to spirit menu");
             yield return PointerClick("デッキ編成　→");
             yield return Capture("05-deck");
+            Require(!hub.GetComponentsInChildren<ScrollRect>().Any(), "deck opens with only the current lineup");
+            int deckIndex=session.ActiveDeck;
+            yield return PointerClick("＞");
+            Require(session.ActiveDeck==(deckIndex+1)%session.Config.deckSlots,"next deck in the editor");
+            yield return PointerClick("＜");
+            Require(session.ActiveDeck==deckIndex,"previous deck in the editor");
+            Transform CurrentDeck()=>hub.GetComponentsInChildren<RectTransform>().Single(r=>r.name=="CurrentDeck");
+            var initialLineup=session.DeckCopy();
+            int oldId=initialLineup[0];
+            yield return PointerClickControl("Spirit_"+oldId);
+            yield return null;
+            var ownedIds=session.FindSpirits(-1,0,0);
+            ScrollRect Picker()=>hub.GetComponentsInChildren<ScrollRect>().Single();
+            Require(Picker().content.Find("Spirit_"+newId)!=null,"tapping a deck slot opens the owned spirit picker");
+            VerifyCardPortraits(Picker().content,ownedIds.Where(id=>id!=oldId),true);
+            yield return Capture("05-deck-picker");
             Click("フィルター");Require(hub.HasModal,"filter selection screen");
             Click("火");Click("★1");yield return Capture("05a-filter");
             Click("決定");Require(!hub.HasModal && hub.Page==HubPage.Deck,"filter applies to deck editor");
@@ -628,40 +745,32 @@ namespace Ohajiki
             Require(hub.GetComponentsInChildren<Button>().First(b=>b.name=="Button_ソート").GetComponentInChildren<TMP_Text>().text.Contains("レア順"),"sort selection");
             Click("フィルター");Click("条件をリセット");Click("決定");
             Click("ソート");Click("名前順");
-            int deckIndex=session.ActiveDeck;
-            yield return PointerClick("＞");
-            Require(session.ActiveDeck==(deckIndex+1)%session.Config.deckSlots,"next deck in the editor");
-            yield return PointerClick("＜");
-            Require(session.ActiveDeck==deckIndex,"previous deck in the editor");
-            yield return null;
-            int oldId=session.DeckCopy()[0];
-            var currentDeck=hub.transform.Find("HomeScreen/PageContent/CurrentDeck");
-            currentDeck.Find("Spirit_"+oldId).GetComponent<Button>().onClick.Invoke();
-            var ownedGrid=hub.GetComponentsInChildren<ScrollRect>().Single();
-            ownedGrid.content.Find("Spirit_"+newId).GetComponent<Button>().onClick.Invoke();
-            yield return InspectByHolding(hub.transform.Find("HomeScreen/PageContent/CurrentDeck/Spirit_"+newId),newId);
-            Click("戻る");Require(hub.HasModal,"discard confirmation");Click("戻る");
-            Require(hub.Page==HubPage.Deck && session.DeckCopy()[0]==oldId,"cancel preserves saved deck");
-            yield return PointerClick("この編成で決定　12/12");
-            var preview=hub.transform.Find("HomeScreen/DeckConfirmation/DeckPreview");
-            Require(preview!=null && preview.Find("Spirit_"+newId)!=null && preview.Find("Spirit_"+oldId)==null,
-                "confirmation previews the changed lineup");
-            Require(preview.Cast<Transform>().Count(t=>t.name.StartsWith("Spirit_"))==SpiritDeck.Size,
-                "confirmation contains all twelve spirits");
-            VerifyCardPortraits(preview,session.DeckCopy().Where(id=>id!=oldId).Append(newId),true);
+            yield return PointerClickControl("Spirit_"+newId);
+            var preview=hub.GetComponentsInChildren<RectTransform>().Single(r=>r.name=="DeckPreview");
+            var previewNames=preview.Cast<Transform>().Where(t=>t.name.StartsWith("Spirit_",StringComparison.Ordinal)).Select(t=>t.name).ToArray();
+            Require(previewNames.SequenceEqual(new[]{"Spirit_"+oldId,"Spirit_"+newId}),
+                $"expected Spirit_{oldId} → Spirit_{newId}; confirmation shows {string.Join(", ",previewNames)}");
+            VerifyConfirmationOrder();
             yield return Capture("05b-deck-confirm");
             yield return PointerClick("戻る");
-            Require(!hub.HasModal && hub.Page==HubPage.Deck && session.DeckCopy()[0]==oldId,"closing preview does not save");
-            yield return PointerClick("この編成で決定　12/12");yield return PointerClick("決定");
-            Require(session.DeckCopy().Contains(newId) && !session.DeckCopy().Contains(oldId),"saved deck");
-            var ownedIds=session.FindSpirits(-1,0,0);
-            Click("デッキ編成　→");yield return null;
-            VerifyCardPortraits(hub.transform.Find("HomeScreen/PageContent/CurrentDeck"),session.DeckCopy(),true);
-            VerifyCardPortraits(hub.GetComponentsInChildren<ScrollRect>().Single().content,ownedIds,true);
+            Require(!hub.HasModal && hub.Page==HubPage.Deck && session.DeckCopy().SequenceEqual(initialLineup),"closing preview does not save");
+            yield return PointerClickControl("Spirit_"+newId);
+            yield return PointerClick("決定");
+            var expectedDeck=initialLineup.ToArray();expectedDeck[0]=newId;
+            Require(session.DeckCopy().SequenceEqual(expectedDeck) && !hub.GetComponentsInChildren<ScrollRect>().Any(),
+                "confirmed candidate replaces the chosen slot and returns to the lineup");
+            yield return InspectByHolding(CurrentDeck().Find("Spirit_"+newId),newId);
+            yield return PointerClickControl("Spirit_"+newId);
+            yield return PointerClickControl("Spirit_"+expectedDeck[1]);
+            yield return PointerClick("決定");
+            expectedDeck[0]=expectedDeck[1];expectedDeck[1]=newId;
+            Require(session.DeckCopy().SequenceEqual(expectedDeck),"selecting an already equipped spirit swaps only the chosen slots");
+            VerifyCardPortraits(CurrentDeck(),expectedDeck,true);
             Click("戻る");
             Click("スピリター強化　→");yield return null;
             var growthGrid=hub.GetComponentsInChildren<ScrollRect>().Single();
             VerifyCardPortraits(growthGrid.content,ownedIds,false);
+            yield return VerifyUpgradeLayout(growthGrid,ownedIds);
             var registered=ownedIds.Where(id=>session.Config.catalog[id].portrait!=null).ToArray();
             if(registered.Length>0)
             {
@@ -680,22 +789,29 @@ namespace Ohajiki
             Require(itemSlot!=null && itemSlot.GetComponentsInChildren<Image>(true).All(i=>i.sprite==null) &&
                 itemSlot.GetComponentsInChildren<RawImage>(true).All(i=>i.texture==null),"enhancement item card has no artwork");
             Debug.Log($"SPIRIT PORTRAITS PASS: {registered.Length}/{ownedIds.Length} owned spirits have registered artwork. The spirit landing, deck editor and confirmation show face crops. Enhancement shows full sprites.");
-            var growthSpirit=hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Spirit_"+newId);
+            int featuredSpirit=registered.Length>0?registered[0]:newId;
+            var growthSpirit=hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Spirit_"+featuredSpirit);
             growthSpirit.onClick.Invoke();
-            int level=session.Level(newId);long cost=session.UpgradeCost(newId,2);
-            int material=(int)session.Config.catalog[newId].element;
+            int level=session.Level(featuredSpirit);
+            int material=(int)session.Config.catalog[featuredSpirit].element;
             int stock=session.MaterialCount(material);
             Click("強化アイテムを選択");
             var artwork=hub.GetComponentsInChildren<RectTransform>().Single(r=>r.name=="MaterialArtwork");
             Require(artwork.childCount==0 && artwork.GetComponent<Graphic>()==null,"blank enhancement item artwork");
             Click("＋");yield return Capture("06a-material-picker");Click("戻る");
             Click("強化アイテムを選択");Click("＋");Click("決定");
-            Require(session.Level(newId)==level && session.MaterialCount(material)==stock,"selecting a material spends nothing");
+            Require(session.Level(featuredSpirit)==level && session.MaterialCount(material)==stock,"selecting a material spends nothing");
             yield return InspectByHolding(hub.GetComponentsInChildren<ScrollRect>().Single().content.Find("Spirit_"+oldId),oldId,true);
             yield return Capture("06-upgrade");
-            Click("強化");Click("戻る");Require(session.Level(newId)==level && session.MaterialCount(material)==stock,"upgrade cancellation");
-            Click("強化");Click("決定");
-            Require(session.Level(newId)==level+2*session.MaterialLevelGain && session.Progress.Coins==coins-cost && session.MaterialCount(material)==stock-2,"upgrade confirmation");
+            yield return PointerClick("強化");VerifyConfirmationOrder();
+            yield return Capture("06-upgrade-confirm");
+            yield return PointerClick("戻る");
+            Require(!hub.HasModal && hub.Page==HubPage.UpgradeList && session.Level(featuredSpirit)==level &&
+                session.MaterialCount(material)==stock && session.Progress.Coins==coins,"cancelling spends nothing and leaves the movie closed");
+            yield return VerifyEnhancementPresentation(featuredSpirit,material,2,false);
+            hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Spirit_"+newId).onClick.Invoke();
+            yield return VerifyEnhancementPresentation(newId,(int)session.Config.catalog[newId].element,1,true);
+            long medalsAfterUpgrade=session.Progress.Coins;
             Click("戻る");Click("スピリター進化");
             Require(hub.Page==HubPage.Evolution && !hub.GetComponentsInChildren<Button>().Single(b=>b.name=="Button_進化").IsInteractable(),"unregistered evolution is disabled");
             yield return InspectByHolding(hub.GetComponentsInChildren<ScrollRect>().Single().content.Find("Spirit_"+newId),newId);
@@ -724,11 +840,12 @@ namespace Ohajiki
             while(app.Battle.Phase!=BattlePhase.Finished && Time.realtimeSinceStartup<deadline)yield return null;
             Require(app.Battle.Phase==BattlePhase.Finished,"battle completion");
             Require(!app.Battle.View.Feedback.DamageCounterVisible,"result hides damage bank");
-            Require(session.Progress.Coins>coins-cost && session.Progress.TotalExperience>0,"reward applied");
+            Require(session.Progress.Coins>medalsAfterUpgrade && session.Progress.TotalExperience>0,"reward applied");
             var result=app.Battle.View.transform.Find("Screen/Overlay/StageResult");
             var next=result.Find("Button_つぎへ").GetComponent<Button>();
             Require(!next.gameObject.activeSelf,"result animation starts before next appears");
-            yield return new WaitForSecondsRealtime(2);
+            float resultDeadline=Time.realtimeSinceStartup+8;
+            while(!next.gameObject.activeInHierarchy && Time.realtimeSinceStartup<resultDeadline)yield return null;
             Require(next.gameObject.activeInHierarchy,"next appears when the rewards finish");
             yield return Capture("08-result");
             next.onClick.Invoke();yield return null;

@@ -19,6 +19,18 @@ namespace Ohajiki
             if(battle!=null && battle.OverlayVisible)root=root.transform.Find("Screen/Overlay").gameObject;
             var events=EventSystem.current;if(events==null)Fail("Missing EventSystem");
             var hits=new List<RaycastResult>();int tested=0;
+            var upgradeAction=root.transform.Find("HomeScreen/PageContent/Button_強化") as RectTransform;
+            foreach(var scroll in root.GetComponentsInChildren<ScrollRect>())
+            {
+                if(!scroll.vertical || scroll.content.rect.height<=scroll.viewport.rect.height+1)continue;
+                var bar=scroll.verticalScrollbar;
+                if(!bar || !bar.isActiveAndEnabled || !bar.handleRect || !bar.handleRect.gameObject.activeInHierarchy)
+                    Fail("Missing visible scrollbar for overflowing list: "+scroll.name);
+                var track=(RectTransform)bar.transform;
+                Vector3 center=scroll.viewport.InverseTransformPoint(track.TransformPoint(track.rect.center));
+                if(center.x<scroll.viewport.rect.xMax-1)
+                    Fail("Scrollbar is not on the right edge of "+scroll.name);
+            }
             foreach(var button in root.GetComponentsInChildren<UnityEngine.UI.Button>())
             {
                 if(!button.gameObject.activeInHierarchy || !button.IsInteractable())continue;
@@ -28,6 +40,10 @@ namespace Ohajiki
                 var scroll=button.GetComponentInParent<UnityEngine.UI.ScrollRect>();
                 if(scroll!=null&&!RectTransformUtility.RectangleContainsScreenPoint(scroll.viewport,point,null))continue;
                 hits.Clear();events.RaycastAll(new PointerEventData(events){position=point},hits);
+                // The pinned enhancement button intentionally receives taps over partially scrolled cards.
+                if(scroll && scroll.name=="OwnedSpiritGrid" && upgradeAction &&
+                    RectTransformUtility.RectangleContainsScreenPoint(upgradeAction,point,null) &&
+                    hits.Count>0 && hits[0].gameObject.transform.IsChildOf(upgradeAction))continue;
                 if(hits.Count==0 || !hits[0].gameObject.transform.IsChildOf(button.transform))Fail("Button center blocked: "+button.name);
                 tested++;
             }
@@ -40,6 +56,8 @@ namespace Ohajiki
         {
             var ornaments=app.GetComponentsInChildren<Image>().Where(i=>i.name=="HomeHeaderOrnaments" && i.isActiveAndEnabled).ToArray();
             var movie=app.Hub!=null?app.Hub.GachaMovie:null;
+            var enhancement=app.Hub!=null?app.Hub.transform.Find("HomeScreen/EnhancementMovie") as RectTransform:null;
+            bool enhancing=enhancement!=null && enhancement.gameObject.activeInHierarchy;
             var drawConfirmation=app.Hub!=null && app.Hub.Page==HubPage.Banner
                 ? app.Hub.GetComponentsInChildren<RectTransform>().FirstOrDefault(t=>t.name=="Confirmation" && app.Hub.HasFullScreenModal)
                 : null;
@@ -63,11 +81,12 @@ namespace Ohajiki
                 }
                 return;
             }
-            if(app.Battle!=null || app.Title!=null || drawConfirmation!=null || movie!=null || shopResult)
+            if(app.Battle!=null || app.Title!=null || drawConfirmation!=null || movie!=null || shopResult || enhancing)
             {
                 if(ornaments.Length!=0 || app.GetComponentsInChildren<RectTransform>().Any(t=>t.name=="Footer"))
-                    Fail("Title, battles, summons and shop results must hide the account header and home navigation");
+                    Fail("Full-screen presentations must hide the account header and home navigation");
                 if(app.Battle!=null)ValidateFullScreen((RectTransform)app.Battle.View.transform.Find("Screen"));
+                if(enhancing)ValidateFullScreen(enhancement);
                 if(drawConfirmation!=null)ValidateFullScreen(drawConfirmation);
                 if(app.Title!=null)
                 {

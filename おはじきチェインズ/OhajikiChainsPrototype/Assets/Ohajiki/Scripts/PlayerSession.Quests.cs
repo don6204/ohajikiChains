@@ -44,6 +44,9 @@ namespace Ohajiki
         public bool FirstClear { get; internal set; }
         public int SpiritIndex { get; internal set; } = -1;
         public int Experience { get; internal set; }
+        public int RankBefore { get; internal set; }
+        public int RankAfter { get; internal set; }
+        public bool RankedUp => Won && RankAfter > RankBefore;
         public IReadOnlyList<StageReward> Rewards { get; internal set; } = Array.Empty<StageReward>();
         public string Summary { get; internal set; }
     }
@@ -94,10 +97,21 @@ namespace Ohajiki
         public QuestReceipt CompleteQuest(QuestRun run,bool won,BattleTuning tuning)
         {
             if(run==null || !ReferenceEquals(run,ActiveQuestRun))return null;
+            int rankBefore=Progress.Rank;
+            if(!won)
+            {
+                ActiveQuestRun=null;
+                return new QuestReceipt{RankBefore=rankBefore,RankAfter=rankBefore,Summary="クリア報酬はありません。\n編成や属性を変えて再挑戦！"};
+            }
+            bool first=!IsCleared(run.Quest.id);
+            var receipt=run.Quest.useMasterRewards ? CompleteMasterQuest(run,first,tuning) : CompleteLegacyQuest(run,first,tuning);
+            receipt.RankBefore=rankBefore;
+            receipt.RankAfter=Progress.Rank;
+            return receipt;
+        }
+        QuestReceipt CompleteLegacyQuest(QuestRun run,bool first,BattleTuning tuning)
+        {
             var q=run.Quest;
-            bool first=won && !IsCleared(q.id);
-            if(!won){ActiveQuestRun=null;return new QuestReceipt{Summary="クリア報酬はありません。\n編成や属性を変えて再挑戦！"};}
-            if(q.useMasterRewards)return CompleteMasterQuest(run,first,tuning);
             var rewards=q.Rewards(first);
             if(!CanApplyShop(ShopCurrency.Medals,0,rewards,out string error))throw new InvalidOperationException(error);
             // Validate before the single commit. No UI action can grant the run again.

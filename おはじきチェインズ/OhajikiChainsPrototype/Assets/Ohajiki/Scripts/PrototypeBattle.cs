@@ -246,15 +246,16 @@ namespace Ohajiki
             if(rewardGranted)return;
             QuestReceipt receipt;
             if(quest!=null)
-                receipt=completeQuest?.Invoke(State.Won) ?? new QuestReceipt{Won=State.Won};
+                receipt=completeQuest?.Invoke(State.Won) ?? new QuestReceipt{Won=State.Won,RankBefore=Progress.Rank,RankAfter=Progress.Rank};
             else
             {
                 bool award=State.Won || tuning.rewardOnDefeat;
                 int xp=award?tuning.rewardExperience:0;
                 int coins=award?tuning.rewardCoins:0;
+                int rankBefore=Progress.Rank;
                 Progress.Award(xp,coins,tuning);
+                receipt=new QuestReceipt{Won=State.Won,Experience=xp,RankBefore=rankBefore,RankAfter=Progress.Rank};
                 ExperienceEarned?.Invoke(xp);
-                receipt=new QuestReceipt{Won=State.Won,Experience=xp};
                 if(coins>0)receipt.Rewards=new[]{StageReward.Item(ShopRewardKind.Medals,coins)};
             }
             rewardGranted=true;paused=false;shotGesture=ShotGesture.Idle;Simulation.CancelShot();

@@ -1,6 +1,7 @@
 using System;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Ohajiki
 {
@@ -119,9 +120,34 @@ namespace Ohajiki
             Button(panel,"Google 連携",50,152,512,76,null,false);
             Button(panel,"閉じる",155,41,302,72,close,true,SpiritUiSkin.Accent);
         }
+        internal const float ScrollbarGutter = 18f;
+
+        internal void AddRightScrollbar(ScrollRect scroll)
+        {
+            var hit = Rect(scroll.transform,"VerticalScrollbar",0,0,0,0);
+            hit.anchorMin = new Vector2(1,0);
+            hit.anchorMax = Vector2.one;
+            hit.offsetMin = new Vector2(-ScrollbarGutter,0);
+            hit.offsetMax = Vector2.zero;
+            hit.gameObject.AddComponent<Image>().color = Color.clear;
+
+            var track = Plate(hit,"Track",0,0,0,0,SpiritMenuPlate.Face.Primary);
+            track.anchorMax = Vector2.one;
+            track.offsetMin = new Vector2(3,1);
+            track.offsetMax = new Vector2(-3,-1);
+            var handle = Plate(track,"Handle",0,0,0,0,SpiritMenuPlate.Face.Amber);
+            var bar = hit.gameObject.AddComponent<Scrollbar>();
+            bar.targetGraphic = handle.GetComponent<SpiritMenuPlate>();
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            bar.handleRect = handle;
+            scroll.verticalScrollbar = bar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+        }
+
         public RectTransform Scroll(Transform parent,float x,float y,float w,float h)
         {
-            var root=Rect(parent,"Scroll",x,y,w,h);
+            // Keep fixed-width rows intact and share the extra rail width between panel margins.
+            var root=Rect(parent,"Scroll",Mathf.Max(0,x-ScrollbarGutter*.5f),y,w+ScrollbarGutter,h);
             var scroll=root.gameObject.AddComponent<UnityEngine.UI.ScrollRect>();
             var viewport=Panel(root,"Viewport",0,0,w,h,Color.white,true);
             viewport.gameObject.AddComponent<UnityEngine.UI.Mask>().showMaskGraphic=false;
@@ -134,6 +160,7 @@ namespace Ohajiki
             var fit=content.gameObject.AddComponent<UnityEngine.UI.ContentSizeFitter>(); fit.verticalFit=UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
             scroll.viewport=viewport; scroll.content=content; scroll.horizontal=false; scroll.vertical=true;
             scroll.movementType=UnityEngine.UI.ScrollRect.MovementType.Clamped; scroll.scrollSensitivity=32;
+            AddRightScrollbar(scroll);
             return content;
         }
         public RectTransform Row(Transform content,float height)
